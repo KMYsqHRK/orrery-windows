@@ -132,7 +132,10 @@ class McpServerTest(unittest.TestCase):
 
     def tearDown(self):
         for proc in self.procs:
-            proc.stdin.close()
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
             proc.wait(timeout=10)
             proc.stdout.close()
         self.tmp.cleanup()
