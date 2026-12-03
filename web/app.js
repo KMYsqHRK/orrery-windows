@@ -56,7 +56,8 @@ function agentNamed(name) { return state.agents.find((a) => same(a.name, name)) 
 function stateOf(agent) { return agent.status === 'running' ? agent.activity : agent.status; }
 
 // The host picks each agent's portrait (host/portraits.py): its namesake's
-// from the repository's public-domain set, or a stable one by hash.
+// from ORRERY's portrait set (licenses in third_party/orrery/CREDITS.md),
+// or a stable one by hash.
 function portraitFor(name) {
   const agent = agentNamed(name);
   return agent && agent.portrait ? `/portraits/${encodeURIComponent(agent.portrait)}.png` : null;

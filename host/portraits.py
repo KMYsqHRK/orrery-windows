@@ -1,7 +1,8 @@
 """Portraits and the names that go with them.
 
-ORRERY's public-domain portraits (assets/portraits_64, copied into
-third_party/orrery with its CREDITS.md) are scientists, one file per surname. An agent named after one
+ORRERY's portraits (assets/portraits_64, copied into third_party/orrery;
+each keeps its own license, public domain, CC0, CC BY or CC BY-SA, recorded
+in CREDITS.md) are scientists, one file per surname. An agent named after one
 of them wears that portrait, as in the original cockpit (portrait_stem in
 bridge/orrery_backend.py); any other name gets a stable pick by hash. An
 agent created without a name is given a scientist's name nobody uses yet.

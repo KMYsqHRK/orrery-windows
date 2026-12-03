@@ -3,8 +3,8 @@
     python tools/sync_upstream.py [PATH_TO_ORRERY_CLONE] [--ref REF]
 
 The page loads the original cockpit's graph (bridge/orrery_view.js and .css)
-unchanged, with its provider logos, its pinned xterm and the public-domain
-portraits. They are copied from a commit of an ORRERY clone, at the same
+unchanged, with its provider logos, its pinned xterm and the portraits
+(each under the license CREDITS.md records). They are copied from a commit of an ORRERY clone, at the same
 relative paths, so the host can serve them as if it sat inside ORRERY. The
 commit is recorded in third_party/orrery/UPSTREAM.txt.
 
