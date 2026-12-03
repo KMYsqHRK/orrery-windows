@@ -1,11 +1,11 @@
 # ORRERY for Windows
 
-ORRERY を Windows ネイティブ（WSL なし）で動かすための作り直しです。次のものができています。
+[ORRERY](https://github.com/gyroid-eth/orrery) を Windows ネイティブ（WSL なし）で動かすための、独立した実装です。次のものができています。
 
 - **hub**：エージェント同士がメールとホワイトボードでやり取りする
 - **host**：Claude Code と Antigravity をブラウザから起動・操作できる
 - **配送役**：メールが届いたら、待機中の宛先を自動で起こす
-- **画面**：見た目を ORRERY に揃え、関係図と planetarium は元の cockpit のもの（[bridge/orrery_view.js](../bridge/orrery_view.js)）をそのまま使う
+- **画面**：見た目を ORRERY に揃え、関係図と planetarium は元の cockpit のもの（`bridge/orrery_view.js`）をそのまま使う
 
 | Phase | 内容 | 状態 |
 |---|---|---|
@@ -17,12 +17,31 @@ ORRERY を Windows ネイティブ（WSL なし）で動かすための作り直
 
 ## 位置づけ
 
-ORRERY 本体は、Windows では WSL2 の中で動きます（tmux と ORRERY Telemetry を使います）。この `windows/` は、WSL を使わずに Windows だけで動く別の実装です。
+ORRERY 本体は、Windows では WSL2 の中で動きます（tmux と ORRERY Telemetry を使います）。このリポジトリは、WSL を使わずに Windows だけで動く別の実装です。
 
-- **独立しています**：`windows/` の外のファイルは変えません（`.gitattributes` と `.gitignore` に一行ずつ足しただけです）。macOS 版や WSL2 版の動きには影響しません。
-- **メールは別の仕組みです**：tmux と ORRERY Telemetry の代わりに、ConPTY を持つ host と、SQLite の hub（`windows/hub`）を使います。テーブルの形は ORRERY Mail に合わせていますが、WSL2 版や Mac 版のエージェントとはメールを交わせません。
-- **元の画面部品を借ります**：関係図と planetarium は `bridge/orrery_view.js` と `orrery_view.css` を書き換えずに読み込み、Windows 側の窓口（[web/oc.js](web/oc.js)）から `window.OC` と `oc:agents` / `oc:mail` を渡します。元の図が更新されれば、そのまま入ります。
+- **本体とは別のリポジトリです**：はじめは本体の `windows/` として作りましたが、Mail 基盤もプロセス管理も本体とは別の仕組みなので、本体のメンテナーと相談して独立したリポジトリにしました（[gyroid-eth/orrery#175](https://github.com/gyroid-eth/orrery/issues/175)）。本体の README からリンクで紹介してもらいます。本体の仕様変更には、こちらが追従します。不具合や要望はこのリポジトリの Issue へどうぞ。
+- **メールは別の仕組みです**：tmux と ORRERY Telemetry の代わりに、ConPTY を持つ host と、SQLite の hub（[hub/](hub/)）を使います。テーブルの形は ORRERY Mail に合わせていますが、WSL2 版や Mac 版のエージェントとはメールを交わせません。
+- **元の画面部品を借ります**：関係図と planetarium は本体の `bridge/orrery_view.js` と `orrery_view.css` を書き換えずに読み込み、Windows 側の窓口（[web/oc.js](web/oc.js)）から `window.OC` と `oc:agents` / `oc:mail` を渡します。
 - **対応する CLI**：Claude Code と Antigravity CLI（`agy.exe`）。
+
+### 本体から借りているファイル
+
+次のファイルは、本体の同じ相対パスのまま [third_party/orrery/](third_party/orrery/) に置いています。ここでは書き換えません。
+
+- `bridge/orrery_view.js`、`bridge/orrery_view.css`：関係図と planetarium
+- `bridge/assets/`：プロバイダーのロゴ（出所は `bridge/assets/README.md` と `CREDITS.md`）
+- `bridge/vendor/`：本体が固定している xterm.js とアドオン（MIT）
+- `assets/portraits_64/`：科学者の肖像画（各画像のライセンスは `CREDITS.md`）
+- `LICENSE`、`CREDITS.md`：上の取り扱い条件
+
+どの本体のコミットから写したかは [third_party/orrery/UPSTREAM.txt](third_party/orrery/UPSTREAM.txt) にあります。本体を更新して取り込み直すときは、本体の clone を指定して [tools/sync_upstream.py](tools/sync_upstream.py) を実行します（既定は隣の `..\orrery` の `upstream/master`）。
+
+```
+python tools\sync_upstream.py ..\orrery --ref upstream/master
+python -m pytest tests -q
+```
+
+`orrery_view.js` が更新されたときは、使っている `OC` のフィールド、イベント、CSS 変数が変わっていないかを確かめます（例：新しい `orrery_view.css` は `--rail-sans` を使うようになり、[web/app.css](web/app.css) で定義を足しました）。
 
 ## 画面
 
@@ -83,6 +102,12 @@ host は、未読のメールがあるエージェントが待機中になると
 
 ## 始め方
 
+このリポジトリを clone します（GitHub の **Code → Download ZIP** で展開しても動きます）。本体の ORRERY は要りません。
+
+```
+git clone https://github.com/KMYsqHRK/orrery-windows.git
+```
+
 [start.cmd](start.cmd) をダブルクリックします。host が起動し、既定のブラウザで http://127.0.0.1:8791/ が開きます。**NEW AGENT** から CLI（Claude Code / Antigravity）と作業フォルダ（**参照…** で選べます）を指定します。名前は空でもかまいません。プロジェクトのフォルダに置くファイルはありません。
 
 - Python は 3.11 以上が必要です。`python`、`py -3` の順に、実際に動いて 3.11 以上のものを探します（Microsoft Store の仮の `python.exe` や古い Python は飛ばします）。決めたいときは環境変数 `ORRERY_PYTHON` に `python.exe` のパスを入れます。
@@ -94,8 +119,8 @@ host は、未読のメールがあるエージェントが待機中になると
 手で起動する場合はこうです。
 
 ```
-pip install -r windows\requirements.txt
-python windows\host\server.py [--open]
+pip install -r requirements.txt
+python host\server.py [--open]
 ```
 
 - host が各エージェントのターミナル（ConPTY）を持ちます。ブラウザを閉じたり再読み込みしたりしても、エージェントは止まりません。開き直すと直近の出力が流し直されます。
@@ -139,15 +164,17 @@ Claude Code も Antigravity も、自分の環境変数を MCP サーバーに�
 **Antigravity**：MCP は全体設定として登録します。
 
 ```
-agy mcp add orrery-hub C:\path\to\python.exe C:\path\to\orrery\windows\hub\mcp_server.py
+agy mcp add orrery-hub C:\path\to\python.exe C:\path\to\orrery-windows\hub\mcp_server.py
 ```
+
+画面の **REGISTER** を押すと、host がこれを代わりに実行します。このフォルダを移動したときや、別の場所にある hub（たとえば本体の `windows\hub`）が登録されたままのときも REGISTER が出て、押すとこのフォルダの hub に登録し直します。
 
 ツールを呼ぶたびに許可を求められます。毎回の確認を省きたい場合は、`~/.gemini/antigravity-cli/settings.json` の `permissions.allow` に `mcp(orrery-hub/*)` を加えます（書式は `mcp(<server>/<tool>)`）。ヘッドレス（`-p`）では確認ができず拒否されるので、`--settings '{"permissions":{"allow":["mcp(orrery-hub/*)"]}}'` のように渡します。
 
 **Claude Code**：全体に登録する場合です。
 
 ```
-claude mcp add -s user orrery-hub -- C:\path\to\python.exe C:\path\to\orrery\windows\hub\mcp_server.py
+claude mcp add -s user orrery-hub -- C:\path\to\python.exe C:\path\to\orrery-windows\hub\mcp_server.py
 ```
 
 一回だけ試す場合は、`--mcp-config <json> --strict-mcp-config --allowedTools mcp__orrery-hub` で渡せます。全体設定は変わりません。
@@ -157,18 +184,24 @@ claude mcp add -s user orrery-hub -- C:\path\to\python.exe C:\path\to\orrery\win
 人も `--as` で名前を名乗ればやり取りに参加できます（初めて使う名前はその場で登録されます）。
 
 ```
-python windows\hub\cli.py agents
-python windows\hub\cli.py send --as me --to alice,bob "件名" "本文"
-python windows\hub\cli.py inbox --as me
-python windows\hub\cli.py thread 1
-python windows\hub\cli.py board
-python windows\hub\cli.py post --as me plan "今日の方針"
+python hub\cli.py agents
+python hub\cli.py send --as me --to alice,bob "件名" "本文"
+python hub\cli.py inbox --as me
+python hub\cli.py thread 1
+python hub\cli.py board
+python hub\cli.py post --as me plan "今日の方針"
 ```
 
 ## テスト
 
 ```
-python -m pytest windows/tests -q
+python -m pytest tests -q
 ```
 
-host のテスト（[tests/test_host.py](tests/test_host.py)）は、本物の CLI の代わりに小さな Python プログラムを ConPTY で起動して、入力の往復、再接続したときの流し直し、停止を確かめます。このテストは Windows と pywinpty が必要です。今の CI（ubuntu）は、このディレクトリのテストを実行しません。
+host のテスト（[tests/test_host.py](tests/test_host.py)）は、本物の CLI の代わりに小さな Python プログラムを ConPTY で起動して、入力の往復、再接続したときの流し直し、停止を確かめます。このテストは Windows と pywinpty が必要です。
+
+## ライセンス
+
+[third_party/orrery/](third_party/orrery/) のファイルは ORRERY のもので、ORRERY の条件（[third_party/orrery/LICENSE](third_party/orrery/LICENSE)、PolyForm Perimeter License 1.0.1）に従います。肖像画は画像ごとのライセンス（public domain、CC0、CC BY、CC BY-SA）で、作者と出所は [third_party/orrery/CREDITS.md](third_party/orrery/CREDITS.md) にあります。xterm.js とアドオンは MIT です。
+
+Required Notice: Copyright (c) 2026 gyroid
