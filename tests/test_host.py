@@ -184,6 +184,41 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         status, data = await self.post("/api/agents", dict(name="a", program="claude", cwd="relative"))
         self.assertEqual(status, 400)
 
+    async def test_failed_start_leaves_no_agent(self):
+        """A CLI that cannot start: an error, and the name stays free for another try."""
+        from host.server import MANAGER
+
+        manager = self.app[MANAGER]
+        working = manager.builder
+
+        def missing(program, name, **kwargs):
+            raise FileNotFoundError(f"{program} was not found")
+
+        manager.builder = missing
+        status, data = await self.post("/api/agents", dict(name="ghost", program="agy", cwd=self.tmp.name))
+        self.assertEqual((status, data), (400, dict(error="agy was not found")))
+        self.assertNotIn("ghost", manager.agents)
+        self.assertNotIn("ghost", manager.sessions)
+        self.assertNotIn("ghost", {a["name"] for a in manager.hub.agents()})
+        self.assertFalse(manager.path.exists() and "ghost" in manager.path.read_text(encoding="utf-8"))
+
+        def unspawnable(program, name, **kwargs):  # Found, but the process cannot start.
+            return programs.Launch(argv=[str(Path(self.tmp.name) / "nothing.exe")], env=dict(os.environ))
+
+        manager.builder = unspawnable
+        status, data = await self.post("/api/agents", dict(name="ghost", program="agy", cwd=self.tmp.name))
+        self.assertIn(status, (400, 500), data)  # pywinpty reports it as FileNotFoundError.
+        self.assertNotIn("ghost", manager.agents)
+        self.assertNotIn("ghost", {a["name"] for a in manager.hub.agents()})
+
+        manager.builder = working
+        status, data = await self.post("/api/agents", dict(name="ghost", program="agy", cwd=self.tmp.name))
+        self.assertEqual(status, 200, data)
+        self.assertIn("ghost", manager.agents)
+        self.assertIn("ghost", {a["name"] for a in manager.hub.agents()})
+        self.assertIn("ghost", manager.path.read_text(encoding="utf-8"))
+        manager.stop("ghost")
+
     async def test_terminal_round_trip_and_replay(self):
         status, data = await self.post("/api/agents", dict(
             name="echo", program="agy", cwd=self.tmp.name, start=True, rows=24, cols=80))

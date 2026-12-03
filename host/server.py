@@ -39,7 +39,7 @@ from host.sessions import Manager  # noqa: E402
 WEB = WINDOWS / "web"
 VENDOR = REPO / "bridge" / "vendor"
 ICONS = REPO / "bridge" / "assets"
-PORTRAITS = portraits.PORTRAITS  # Public-domain portraits, see CREDITS.md.
+PORTRAITS = portraits.PORTRAITS  # Licenses per image: CREDITS.md.
 # Files of the original cockpit (bridge/) that this page loads unchanged.
 # Only these: bridge/ also holds the macOS backend's Python sources.
 BRIDGE = REPO / "bridge"
@@ -113,10 +113,11 @@ async def create_agent(request):
     manager = request.app[MANAGER]
     name = str(data.get("name") or "").strip() or unused_name(manager)
     try:
-        agent = manager.create(name, str(data.get("program", "")), str(data.get("cwd", "")))
-        if data.get("start", True):
-            manager.start(agent.name, resume=bool(data.get("resume")),
-                          rows=int(data.get("rows") or 30), cols=int(data.get("cols") or 120))
+        # With start (the default) the agent joins the roster only once its
+        # terminal is up; a failed start leaves nothing behind.
+        agent = manager.create(name, str(data.get("program", "")), str(data.get("cwd", "")),
+                               start=bool(data.get("start", True)), resume=bool(data.get("resume")),
+                               rows=int(data.get("rows") or 30), cols=int(data.get("cols") or 120))
     except (HubError, FileNotFoundError, ValueError) as exc:
         return error(str(exc))
     except OSError as exc:

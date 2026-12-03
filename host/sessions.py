@@ -311,17 +311,33 @@ class Manager:
             raise KeyError(name)
         return agent
 
-    def create(self, name: str, program: str, cwd: str) -> Agent:
+    def create(self, name: str, program: str, cwd: str, *, start: bool = False,
+               resume: bool = False, rows: int = 30, cols: int = 120) -> Agent:
+        """Add an agent to the roster; with ``start``, only once its terminal is up.
+
+        A start that fails (the CLI is not installed, the process cannot be
+        spawned) leaves no trace: not in the roster, not in the hub, so the
+        same name can be tried again.
+        """
         check_name(name)
         if program not in programs.PROGRAMS:
             raise HubError(f"program must be one of {', '.join(programs.PROGRAMS)}")
         if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise HubError("folder must be an existing absolute path")
-        if name.lower() in self.agents:
+        key = name.lower()
+        if key in self.agents:
             raise HubError(f"an agent named {name} already exists")
         agent = Agent(name, program, os.path.normpath(cwd))
-        self.hub.register(name, program=program, cwd=agent.cwd)
-        self.agents[name.lower()] = agent
+        self.agents[key] = agent  # start() finds the agent here.
+        try:
+            if start:
+                self.start(name, resume=resume, rows=rows, cols=cols)
+            else:
+                self.hub.register(name, program=program, cwd=agent.cwd)
+        except BaseException:
+            del self.agents[key]
+            self.sessions.pop(key, None)
+            raise
         self.save()
         return agent
 
@@ -349,8 +365,10 @@ class Manager:
         launch = self.builder(agent.program, agent.name, resume=resume,
                               conversation=agent.conversation, hub_db=self.hub_db,
                               host_url=self.host_url)
-        self.hub.register(agent.name, program=agent.program, cwd=agent.cwd)
         session.start(launch, agent.cwd, rows, cols)
+        # Only a terminal that is up joins the hub (its MCP server, started by
+        # the CLI, registers too, but takes longer).
+        self.hub.register(agent.name, program=agent.program, cwd=agent.cwd)
         if launch.conversation != agent.conversation:
             agent.conversation = launch.conversation
             self.save()
