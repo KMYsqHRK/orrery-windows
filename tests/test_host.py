@@ -110,6 +110,8 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status, 404, name)
         async with self.http.get(self.base + "/cockpit-assets/anthropic.svg") as response:
             self.assertEqual(response.status, 200)
+        async with self.http.get(self.base + "/favicon.svg") as response:
+            self.assertEqual(response.status, 200)  # Borrowed bridge/orbit.svg.
 
         for name in ("alice", "bob"):
             status, data = await self.post("/api/agents", dict(

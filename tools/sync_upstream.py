@@ -29,6 +29,7 @@ BORROWED = (
     "CREDITS.md",
     "bridge/orrery_view.js",
     "bridge/orrery_view.css",
+    "bridge/orbit.svg",
     "bridge/assets",
     "bridge/vendor",
     "assets/portraits_64",
