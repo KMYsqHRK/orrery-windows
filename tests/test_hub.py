@@ -1,6 +1,6 @@
 """hub.db and the MCP server, without any agent CLI.
 
-    python -m pytest windows/tests -q
+    python -m pytest tests -q
 """
 from __future__ import annotations
 

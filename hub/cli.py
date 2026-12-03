@@ -1,11 +1,11 @@
 """Use hub.db by hand: list agents, send and read mail, read and post to the board.
 
-    python windows/hub/cli.py agents
-    python windows/hub/cli.py send --as me --to alice "Subject" "Body"
-    python windows/hub/cli.py inbox --as me
-    python windows/hub/cli.py thread 12
-    python windows/hub/cli.py board [TOPIC]
-    python windows/hub/cli.py post --as me TOPIC "text"
+    python hub/cli.py agents
+    python hub/cli.py send --as me --to alice "Subject" "Body"
+    python hub/cli.py inbox --as me
+    python hub/cli.py thread 12
+    python hub/cli.py board [TOPIC]
+    python hub/cli.py post --as me TOPIC "text"
 
 ``--as`` registers that name if it is new, so a person can take part too.
 """

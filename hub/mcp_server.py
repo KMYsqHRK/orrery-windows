@@ -8,7 +8,7 @@ Who am I: ``--agent NAME``, else ``ORRERY_AGENT``, else a name made from the
 working directory and the MCP client (e.g. ``myproject-claude``). The host
 always passes the name; the fallback is for sessions started by hand.
 
-    python windows/hub/mcp_server.py [--agent NAME] [--db PATH]
+    python hub/mcp_server.py [--agent NAME] [--db PATH]
 """
 from __future__ import annotations
 

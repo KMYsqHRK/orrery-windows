@@ -1,0 +1,3 @@
+*.cmd text eol=crlf
+# Copied from ORRERY byte for byte (tools/sync_upstream.py).
+third_party/** -text

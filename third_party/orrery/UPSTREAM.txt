@@ -1,0 +1,5 @@
+Copied from https://github.com/gyroid-eth/orrery by tools/sync_upstream.py.
+Do not edit these files here; change them in ORRERY and sync again.
+
+commit: e0134c5ce9b5f4e5dcd581fd3e08f1eb41f0b2ba
+        2026-11-23 Merge pull request #170 from gyroid-eth/fix/reader-mail-markdown

@@ -1,8 +1,8 @@
 """The Windows host: agent terminals over WebSocket plus a small JSON API.
 
-    python windows/host/server.py [--port 8791] [--open]
+    python host/server.py [--port 8791] [--open]
 
-windows/start.cmd runs this with --open. If a host is already listening on
+start.cmd runs this with --open. If a host is already listening on
 the port, a second start only opens the page.
 
 Listens on 127.0.0.1 only. A web page from another site must not be able to
@@ -28,7 +28,8 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 WINDOWS = Path(__file__).resolve().parent.parent
-REPO = WINDOWS.parent
+# Files borrowed from ORRERY, at their paths there (tools/sync_upstream.py).
+REPO = WINDOWS / "third_party" / "orrery"
 sys.path.insert(0, str(WINDOWS))
 from hub.db import HubError  # noqa: E402
 from host import folders, portraits, programs  # noqa: E402
