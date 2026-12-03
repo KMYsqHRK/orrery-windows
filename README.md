@@ -1,6 +1,6 @@
 # ORRERY for Windows
 
-[ORRERY](https://github.com/gyroid-eth/orrery) を WSL なしの Windows ネイティブで動かすための独立実装です。
+[ORRERY](https://github.com/gyroid-eth/orrery) を WSL なしの Windows ネイティブで動かすための、**非公式**の Windows 版です。本家作者の了承を得て、本家とは別のリポジトリで開発しています。
 
 ## 概要・機能
 
@@ -57,6 +57,6 @@ python -m pytest tests -q
 
 このプロジェクトは [ORRERY](https://github.com/gyroid-eth/orrery) をもとにしており、UI デザイン・関係図・Planetarium・各種アセットを本家から借りて成り立っています。素晴らしいプロジェクトを作ってくださった本家作者の gyroid 氏に深く感謝します。
 
-[third_party/orrery/](third_party/orrery/) 配下のファイルは ORRERY 本家の条件（[third_party/orrery/LICENSE](third_party/orrery/LICENSE)、PolyForm Perimeter License 1.0.1）に従います。肖像画・ロゴの帰属とライセンスは [third_party/orrery/CREDITS.md](third_party/orrery/CREDITS.md) を参照してください。xterm.js およびアドオンは MIT ライセンスです。
+このリポジトリのコードは [MIT ライセンス](LICENSE)です。ただし [third_party/orrery/](third_party/orrery/) 配下のファイルは対象外で、ORRERY 本家の条件（[third_party/orrery/LICENSE](third_party/orrery/LICENSE)、PolyForm Perimeter License 1.0.1）に従います。肖像画・ロゴの帰属とライセンスは [third_party/orrery/CREDITS.md](third_party/orrery/CREDITS.md) を参照してください。xterm.js およびアドオンは MIT ライセンスです。
 
 Required Notice: Copyright (c) 2026 gyroid
