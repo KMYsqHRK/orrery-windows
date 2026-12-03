@@ -149,8 +149,18 @@ def build(program: str, name: str, *, resume: bool = False, conversation: str | 
     return Launch(argv=argv + list(extra_args or []), env=env, conversation=conversation)
 
 
-def agy_hub_registered() -> bool | None:
-    """Whether Antigravity has the hub MCP server; None when agy is missing or fails."""
+def hub_registration(listing: str, server: Path = MCP_SERVER) -> bool | str:
+    """Read ``agy mcp list``: True if the hub is registered with this copy's
+    mcp_server.py, "other" if it runs another one (say a copy that was moved
+    or deleted), False if it is not registered."""
+    for line in listing.splitlines():
+        if line.split()[:1] == [MCP_NAME]:
+            return True if os.path.normcase(str(server)) in os.path.normcase(line) else "other"
+    return False
+
+
+def agy_hub_registered() -> bool | str | None:
+    """hub_registration of the installed agy; None when agy is missing or fails."""
     exe = find_executable("agy")
     if exe is None:
         return None
@@ -159,7 +169,7 @@ def agy_hub_registered() -> bool | None:
                              encoding="utf-8", errors="replace", timeout=20).stdout
     except (OSError, subprocess.SubprocessError):
         return None
-    return any(line.split()[:1] == [MCP_NAME] for line in out.splitlines())
+    return hub_registration(out)
 
 
 def register_agy_hub() -> str:

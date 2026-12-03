@@ -254,6 +254,17 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(env, {"CLAUDE_CODE_GIT_BASH_PATH": "C:\\git\\bash.exe",
                                "CLAUDE_CODE_USE_BEDROCK": "1", "PATH": "p"})
 
+    def test_hub_registration_must_run_this_copy(self):
+        server = Path("C:/Apps/orrery-windows/hub/mcp_server.py")
+        header = "NAME        TYPE   STATUS   COMMAND/URL\n"
+        here = header + r"orrery-hub  stdio  enabled  C:\py\python.exe c:\apps\Orrery-Windows\hub\mcp_server.py"
+        moved = header + r"orrery-hub  stdio  enabled  C:\py\python.exe C:\old\orrery\windows\hub\mcp_server.py"
+        other = header + r"orrery-hub-2  stdio  enabled  C:\py\python.exe C:\Apps\orrery-windows\hub\mcp_server.py"
+        self.assertIs(programs.hub_registration(here, server), True)
+        self.assertEqual(programs.hub_registration(moved, server), "other")
+        self.assertIs(programs.hub_registration(other, server), False)
+        self.assertIs(programs.hub_registration("", server), False)
+
     def test_claude_launch_carries_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = {k: os.environ.get(k) for k in ("ORRERY_WIN_STATE", "ORRERY_CLAUDE")}

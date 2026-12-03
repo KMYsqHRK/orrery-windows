@@ -351,8 +351,11 @@ async function refresh() {
     showNotice(`host に接続できません: ${error.message}`);
     return;
   }
-  if (state.agy_hub === false) {
-    showNotice('Antigravity に orrery-hub が登録されていません。', 'REGISTER', async () => {
+  if (state.agy_hub === false || state.agy_hub === 'other') {
+    const message = state.agy_hub === 'other'
+      ? 'Antigravity の orrery-hub が、このフォルダではない hub を起動する設定になっています。'
+      : 'Antigravity に orrery-hub が登録されていません。';
+    showNotice(message, 'REGISTER', async () => {
       await api('POST', '/api/agy/register-hub');
       refresh();
     });
