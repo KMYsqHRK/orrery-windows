@@ -1,6 +1,6 @@
 # ORRERY for Windows
 
-[ORRERY](https://github.com/gyroid-eth/orrery) を WSL なしの Windows ネイティブで動かすための、**非公式**の Windows 版です。本家作者の了承を得て、本家とは別のリポジトリで開発しています。
+[ORRERY](https://github.com/gyroid-eth/orrery) を WSL なしの Windows ネイティブで動かすための独立実装です。
 
 ## 概要・機能
 
