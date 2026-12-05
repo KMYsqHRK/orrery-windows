@@ -16,14 +16,37 @@ host keeps each agent's conversation id in the roster and resumes by id.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
+import threading
 import urllib.parse
+from dataclasses import dataclass, field
 from pathlib import Path
 
 CONVERSATION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z", re.I)
 AFTER_ENTER = 30.0  # An agy conversation file appears within this many seconds of its first Enter.
+MAX_HISTORY_TEXT = 20_000
+MAX_TAIL_BYTES = 4 * 1024 * 1024
+MAX_CACHE_ENTRIES = 32
+INTERNAL_USER_TAG = re.compile(
+    r"^\s*<(?:command-name|command-message|command-args|local-command-stdout|local-command-caveat)\b",
+    re.DOTALL,
+)
+
+
+@dataclass
+class _HistoryCache:
+    mtime_ns: int
+    size: int
+    offset: int
+    items: list[dict] = field(default_factory=list)
+
+
+_CACHE_LOCK = threading.Lock()
+_TRANSCRIPT_PATHS: dict[str, Path] = {}
+_HISTORY_CACHE: dict[Path, _HistoryCache] = {}
 
 
 def valid(conversation: object) -> bool:
@@ -35,9 +58,172 @@ def claude_projects() -> Path:
     return Path(base) / "projects"
 
 
+def claude_transcript(session_id: str) -> Path | None:
+    """Return the JSONL transcript file for a Claude Code session id, if any."""
+    if not valid(session_id):
+        return None
+    key = session_id.lower()
+    with _CACHE_LOCK:
+        cached = _TRANSCRIPT_PATHS.get(key)
+    if cached is not None and cached.is_file():
+        return cached
+    for path in claude_projects().glob(f"*/{session_id}.jsonl"):
+        if path.is_file():
+            with _CACHE_LOCK:
+                if len(_TRANSCRIPT_PATHS) >= MAX_CACHE_ENTRIES:
+                    _TRANSCRIPT_PATHS.pop(next(iter(_TRANSCRIPT_PATHS)))
+                _TRANSCRIPT_PATHS[key] = path
+            return path
+    return None
+
+
 def claude_saved(session_id: str) -> bool:
     """Whether Claude Code has a transcript for this id, so ``--resume`` can open it."""
-    return valid(session_id) and any(claude_projects().glob(f"*/{session_id}.jsonl"))
+    return claude_transcript(session_id) is not None
+
+
+def _tool_summary(name: str, tool_input: object) -> str:
+    if not isinstance(tool_input, dict):
+        return ""
+    for key in ("file_path", "path", "command", "pattern", "query", "subject", "url", "description"):
+        val = tool_input.get(key)
+        if isinstance(val, str) and val.strip():
+            line = val.strip().splitlines()[0]
+            return line[:120] + ("…" if len(line) > 120 else "")
+    return ""
+
+
+def _clip(text: str) -> tuple[str, bool]:
+    if len(text) <= MAX_HISTORY_TEXT:
+        return text, False
+    return text[:MAX_HISTORY_TEXT] + "\n…(truncated)", True
+
+
+def _append_record(items: list[dict], raw: str) -> None:
+    raw = raw.strip()
+    if not raw:
+        return
+    try:
+        rec = json.loads(raw)
+    except ValueError:
+        return
+    if not isinstance(rec, dict) or rec.get("isMeta") or rec.get("isSidechain"):
+        return
+    ts = str(rec.get("timestamp") or "")
+    if rec.get("isCompactSummary"):
+        items.append({"role": "system", "text": "— 会話が要約されました —", "tools": [], "ts": ts, "truncated": False})
+        return
+    rec_type = rec.get("type")
+    if rec_type not in ("user", "assistant"):
+        return
+    msg = rec.get("message")
+    if not isinstance(msg, dict):
+        return
+    content = msg.get("content")
+    if rec_type == "user":
+        if isinstance(content, str):
+            text = content.strip()
+        elif isinstance(content, list):
+            parts = [
+                str(b.get("text", "")).strip()
+                for b in content
+                if isinstance(b, dict) and b.get("type") == "text"
+            ]
+            text = "\n".join(p for p in parts if p)
+        else:
+            text = ""
+        if not text or INTERNAL_USER_TAG.match(text):
+            return
+        clipped, truncated = _clip(text)
+        items.append({"role": "user", "text": clipped, "tools": [], "ts": ts, "truncated": truncated})
+    else:
+        texts: list[str] = []
+        tools: list[dict] = []
+        if isinstance(content, str):
+            if content.strip():
+                texts.append(content.strip())
+        elif isinstance(content, list):
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                btype = block.get("type")
+                if btype == "text":
+                    t = str(block.get("text", "")).strip()
+                    if t:
+                        texts.append(t)
+                elif btype == "tool_use":
+                    tname = str(block.get("name") or "tool")
+                    tools.append({"name": tname, "summary": _tool_summary(tname, block.get("input"))})
+        text = "\n\n".join(texts)
+        if not text and not tools:
+            return
+        if not text and tools and items and items[-1]["role"] == "assistant":
+            items[-1]["tools"].extend(tools)
+            if ts:
+                items[-1]["ts"] = ts
+        else:
+            clipped, truncated = _clip(text) if text else ("", False)
+            items.append({"role": "assistant", "text": clipped, "tools": tools, "ts": ts, "truncated": truncated})
+
+
+def read_claude_history(session_id: str, *, limit: int = 80, path: Path | None = None) -> list[dict]:
+    """Read recent user/assistant turns from a Claude Code JSONL transcript incrementally."""
+    transcript = path if path is not None else claude_transcript(session_id)
+    if transcript is None:
+        return []
+    try:
+        st = transcript.stat()
+    except OSError:
+        return []
+    limit = max(1, min(int(limit), 300))
+
+    with _CACHE_LOCK:
+        cached = _HISTORY_CACHE.get(transcript)
+        if cached is not None and cached.mtime_ns == st.st_mtime_ns and cached.size == st.st_size:
+            return [dict(item, tools=list(item["tools"])) for item in cached.items[-limit:]]
+        if cached is not None and st.st_size >= cached.offset and cached.offset > 0:
+            start_offset = cached.offset
+            tail_seek = False
+            items = [dict(item, tools=list(item["tools"])) for item in cached.items]
+        else:
+            start_offset = max(0, st.st_size - MAX_TAIL_BYTES)
+            tail_seek = start_offset > 0
+            items = []
+
+    try:
+        with transcript.open("rb") as fh:
+            if start_offset > 0:
+                fh.seek(start_offset)
+                if tail_seek:
+                    # Tail-seek landed mid-line: discard the partial first line.
+                    fh.readline()
+            new_offset = fh.tell()
+            while True:
+                line = fh.readline()
+                if not line:
+                    break
+                decoded = line.decode("utf-8", errors="replace")
+                if not line.endswith(b"\n"):
+                    # Partial trailing line still being written: only consume if complete JSON.
+                    try:
+                        json.loads(decoded)
+                    except ValueError:
+                        break
+                new_offset = fh.tell()
+                _append_record(items, decoded)
+    except OSError:
+        return []
+
+    if len(items) > 400:
+        items = items[-400:]
+
+    with _CACHE_LOCK:
+        if len(_HISTORY_CACHE) >= MAX_CACHE_ENTRIES and transcript not in _HISTORY_CACHE:
+            _HISTORY_CACHE.pop(next(iter(_HISTORY_CACHE)))
+        _HISTORY_CACHE[transcript] = _HistoryCache(
+            mtime_ns=st.st_mtime_ns, size=st.st_size, offset=new_offset, items=items,
+        )
+    return [dict(item, tools=list(item["tools"])) for item in items[-limit:]]
 
 
 def agy_conversations() -> Path:

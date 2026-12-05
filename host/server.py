@@ -39,7 +39,7 @@ WINDOWS = Path(__file__).resolve().parent.parent
 REPO = WINDOWS / "third_party" / "orrery"
 sys.path.insert(0, str(WINDOWS))
 from hub.db import HubError  # noqa: E402
-from host import folders, portraits, programs  # noqa: E402
+from host import conversations, folders, portraits, programs  # noqa: E402
 from host.dispatcher import Dispatcher  # noqa: E402
 from host.sessions import Manager  # noqa: E402
 
@@ -263,16 +263,16 @@ async def guard(request: web.Request, handler):
         cookie_token = request.cookies.get(TOKEN_COOKIE)
         if not (_token_matches(header_token, auth_token) or _token_matches(cookie_token, auth_token)):
             query_token = request.query.get("token")
-            if request.method == "GET" and request.path == "/" and _token_matches(query_token, auth_token):
+            if request.method == "GET" and request.path in ("/", "/mobile") and _token_matches(query_token, auth_token):
                 rest = [(k, v) for k, v in request.query.items() if k != "token"]
-                target = "/" + ("?" + urllib.parse.urlencode(rest) if rest else "")
+                target = request.path + ("?" + urllib.parse.urlencode(rest) if rest else "")
                 resp = web.Response(status=302, headers={"Location": target, "Cache-Control": "no-store"})
                 is_https = (request.scheme == "https"
                             or request.headers.get("X-Forwarded-Proto", "").lower() == "https")
                 resp.set_cookie(TOKEN_COOKIE, auth_token, httponly=True, samesite="Lax",
                                 path="/", max_age=TOKEN_MAX_AGE, secure=is_https)
                 return resp
-            if request.method == "GET" and request.path == "/":
+            if request.method == "GET" and request.path in ("/", "/mobile"):
                 return web.Response(text=AUTH_REQUIRED_HTML, content_type="text/html", status=403)
             return web.json_response(dict(error="auth_required"), status=403)
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("X-Orrery") != "1":
@@ -297,6 +297,10 @@ async def body(request: web.Request) -> dict:
 
 async def index(request):
     return web.FileResponse(WEB / "index.html")
+
+
+async def mobile_index(request):
+    return web.FileResponse(WEB / "mobile.html")
 
 
 async def state(request):
@@ -399,6 +403,62 @@ async def screen(request):
         return error("no such agent", 404)
     return web.json_response(dict(rows=session.screen_rows(), size=[session.rows, session.cols],
                                   activity=session.activity, hook=session.hook_state))
+
+
+async def history(request):
+    """Structured conversation history from the agent's transcript (Claude Code JSONL)."""
+    try:
+        agent = request.app[MANAGER].get(request.match_info["name"])
+    except KeyError:
+        return error("no such agent", 404)
+    try:
+        limit = int(request.query.get("limit", "80"))
+    except ValueError:
+        return error("limit must be an integer")
+    if agent.program != "claude" or not agent.conversation:
+        return web.json_response(dict(supported=False, messages=[]))
+    transcript = conversations.claude_transcript(agent.conversation)
+    if transcript is None:
+        return web.json_response(dict(supported=True, messages=[]))
+    loop = asyncio.get_running_loop()
+    messages = await loop.run_in_executor(
+        None, lambda: conversations.read_claude_history(agent.conversation, limit=limit, path=transcript)
+    )
+    return web.json_response(dict(supported=True, messages=messages))
+
+
+async def submit_prompt(request):
+    """Submit a prompt to a running agent over HTTP (used by mobile UI)."""
+    try:
+        session = request.app[MANAGER].session(request.match_info["name"])
+    except KeyError:
+        return error("no such agent", 404)
+    if session.status != "running":
+        return error("agent is not running", 409)
+    data = await body(request)
+    text = str(data.get("text") or "")
+    if not text.strip():
+        return error("text is required")
+    # Preserve the existing terminal owner so PC browser arrow keys / terminal
+    # query responses are not dropped after a mobile HTTP submit.
+    await session.submit(session.owner, text)
+    return web.json_response(dict(ok=True))
+
+
+async def send_input(request):
+    """Send a short control/key sequence to a running agent (e.g. Esc, 1\\r, \\r)."""
+    try:
+        session = request.app[MANAGER].session(request.match_info["name"])
+    except KeyError:
+        return error("no such agent", 404)
+    if session.status != "running":
+        return error("agent is not running", 409)
+    data = await body(request)
+    raw = str(data.get("data") or "")
+    if not raw or len(raw) > 64:
+        return error("invalid input")
+    session.write(raw)
+    return web.json_response(dict(ok=True))
 
 
 async def hook(request):
@@ -586,6 +646,7 @@ def make_app(port: int, hub_db: str | None = None, *, builder=None,
     app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)
     app.router.add_get("/", index)
+    app.router.add_get("/mobile", mobile_index)
     app.router.add_get("/favicon.svg", favicon)
     app.router.add_get("/api/state", state)
     app.router.add_post("/api/agents", create_agent)
@@ -594,6 +655,9 @@ def make_app(port: int, hub_db: str | None = None, *, builder=None,
     app.router.add_post("/api/agents/{name}/stop", stop_agent)
     app.router.add_delete("/api/agents/{name}", remove_agent)
     app.router.add_get("/api/agents/{name}/screen", screen)
+    app.router.add_get("/api/agents/{name}/history", history)
+    app.router.add_post("/api/agents/{name}/submit", submit_prompt)
+    app.router.add_post("/api/agents/{name}/input", send_input)
     app.router.add_post("/api/hook", hook)
     app.router.add_get("/api/mail/recent", mail_recent)
     app.router.add_post("/api/agy/register-hub", register_agy)
@@ -708,6 +772,7 @@ def main(argv=None) -> int:
             print(f"  Tailscale (MagicDNS): http://{plan.ts_dns}:{args.port}/{suffix}", flush=True)
             print(f"  Tailscale HTTPS (after `tailscale serve --bg http://127.0.0.1:{args.port}`): "
                   f"https://{plan.ts_dns}/{suffix}", flush=True)
+            print(f"  Mobile UI (HTTPS):    https://{plan.ts_dns}/mobile{suffix}", flush=True)
             print("  NOTE: Never use `tailscale funnel` (it exposes your machine to the public internet).",
                   flush=True)
     elif plan.remote_enabled:
