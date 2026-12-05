@@ -28,8 +28,10 @@ ENTER_DELAY = 0.5  # Between a submitted prompt and its Enter, as two separate w
 # terminal answers the TUI's queries (device attributes, cursor position)
 # and reports focus and the mouse. Arrow keys are CSI too. None of them can
 # leave a half-written prompt, so only what remains counts as typing.
+# ESC before a plain key is Alt+key, which a person presses: Alt+V is how
+# Claude Code on Windows pastes an image, and it attaches one to the prompt.
 ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"
-                     r"|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1bO.|\x1b.", re.DOTALL)
+                     r"|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1bO.|\x1b\\", re.DOTALL)
 
 
 def typed(data: str) -> bool:

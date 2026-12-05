@@ -108,8 +108,11 @@ class Dispatcher:
         """Refresh activity, then type notices; returns the agents notified."""
         now = time.time() if now is None else now
         manager = self.manager
-        for session in manager.sessions.values():
-            session.refresh(now)
+        for session in list(manager.sessions.values()):
+            try:
+                session.refresh(now)
+            except Exception as exc:  # One unreadable screen must not freeze every agent's state.
+                print(f"dispatcher: {session.name}: {exc!r}", file=sys.stderr, flush=True)
         groups: dict[str, list[dict]] = defaultdict(list)
         for row in manager.hub.pending_notifications(renotify_before=hub_time(now - self.renotify)):
             key = row["recipient"].lower()
