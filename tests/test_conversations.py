@@ -239,5 +239,44 @@ class ClaudeHistoryTest(unittest.TestCase):
             self.assertEqual((items[0]["role"], items[0]["text"]), ("user", "first real prompt"))
 
 
+class AgyHistoryTest(unittest.TestCase):
+    def test_reads_agy_turns_and_folds_tool_calls(self):
+        import json
+        from host import conversations
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cid = "44444444-4444-4444-4444-444444444444"
+            p = Path(tmp) / cid / ".system_generated" / "logs" / "transcript.jsonl"
+            p.parent.mkdir(parents=True)
+            lines = [
+                json.dumps({"type": "USER_INPUT", "created_at": "2026-12-05T02:00:00Z",
+                            "content": "<USER_REQUEST>\nhello agy\n</USER_REQUEST>\n"
+                                       "<ADDITIONAL_METADATA>\nlocal time: 2026-12-05\n</ADDITIONAL_METADATA>"}),
+                json.dumps({"type": "SYSTEM_MESSAGE", "created_at": "2026-12-05T02:00:01Z",
+                            "content": "system notice ignored"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "created_at": "2026-12-05T02:00:02Z",
+                            "content": "Let me check.", "thinking": "internal"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "created_at": "2026-12-05T02:00:03Z",
+                            "tool_calls": [{"name": "run_command",
+                                            "args": {"CommandLine": "pytest -q", "toolSummary": "Run tests"}}]}),
+                json.dumps({"type": "GENERIC", "created_at": "2026-12-05T02:00:04Z",
+                            "content": "tool output ignored"}),
+                json.dumps({"type": "PLANNER_RESPONSE", "created_at": "2026-12-05T02:00:05Z",
+                            "content": "All green!", "truncated_fields": ["content"]}),
+            ]
+            p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with Env(ORRERY_AGY_BRAIN=tmp):
+                self.assertEqual(conversations.agy_transcript(cid), p)
+                items = conversations.read_agy_history(cid)
+            self.assertEqual(len(items), 3)
+            self.assertEqual((items[0]["role"], items[0]["text"]), ("user", "hello agy"))
+            self.assertNotIn("ADDITIONAL_METADATA", items[0]["text"])
+            self.assertEqual(items[1]["role"], "assistant")
+            self.assertEqual(items[1]["text"], "Let me check.")
+            self.assertEqual(items[1]["tools"], [{"name": "run_command", "summary": "Run tests"}])
+            self.assertEqual((items[2]["role"], items[2]["text"]), ("assistant", "All green!"))
+            self.assertTrue(items[2]["truncated"])
+
+
 if __name__ == "__main__":
     unittest.main()

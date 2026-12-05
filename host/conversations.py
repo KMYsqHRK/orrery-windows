@@ -34,6 +34,7 @@ INTERNAL_USER_TAG = re.compile(
     r"^\s*<(?:command-name|command-message|command-args|local-command-stdout|local-command-caveat)\b",
     re.DOTALL,
 )
+AGY_USER_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
 
 
 @dataclass
@@ -85,8 +86,11 @@ def claude_saved(session_id: str) -> bool:
 def _tool_summary(name: str, tool_input: object) -> str:
     if not isinstance(tool_input, dict):
         return ""
-    for key in ("file_path", "path", "command", "pattern", "query", "subject", "url", "description"):
-        val = tool_input.get(key)
+    # Support both snake_case (Claude Code) and PascalCase/camelCase (Antigravity) arg keys.
+    lower_map = {str(k).lower(): v for k, v in tool_input.items()}
+    for key in ("toolsummary", "file_path", "path", "commandline", "command",
+                "pattern", "query", "subject", "url", "description"):
+        val = lower_map.get(key)
         if isinstance(val, str) and val.strip():
             line = val.strip().splitlines()[0]
             return line[:120] + ("…" if len(line) > 120 else "")
@@ -166,9 +170,56 @@ def _append_record(items: list[dict], raw: str) -> None:
             items.append({"role": "assistant", "text": clipped, "tools": tools, "ts": ts, "truncated": truncated})
 
 
-def read_claude_history(session_id: str, *, limit: int = 80, path: Path | None = None) -> list[dict]:
-    """Read recent user/assistant turns from a Claude Code JSONL transcript incrementally."""
-    transcript = path if path is not None else claude_transcript(session_id)
+def _append_agy_record(items: list[dict], raw: str) -> None:
+    raw = raw.strip()
+    if not raw:
+        return
+    try:
+        rec = json.loads(raw)
+    except ValueError:
+        return
+    if not isinstance(rec, dict):
+        return
+    rec_type = rec.get("type")
+    ts = str(rec.get("created_at") or "")
+    tfields = rec.get("truncated_fields")
+    content_truncated = isinstance(tfields, list) and "content" in tfields
+    if rec_type == "USER_INPUT":
+        content = rec.get("content")
+        text = content.strip() if isinstance(content, str) else ""
+        if not text:
+            return
+        extracted = [m.strip() for m in AGY_USER_REQUEST.findall(text) if m.strip()]
+        if extracted:
+            text = "\n\n".join(extracted)
+        clipped, truncated = _clip(text)
+        items.append({"role": "user", "text": clipped, "tools": [], "ts": ts,
+                      "truncated": truncated or content_truncated})
+    elif rec_type == "PLANNER_RESPONSE":
+        content = rec.get("content")
+        text = content.strip() if isinstance(content, str) else ""
+        tools: list[dict] = []
+        raw_calls = rec.get("tool_calls")
+        if isinstance(raw_calls, list):
+            for call in raw_calls:
+                if not isinstance(call, dict):
+                    continue
+                tname = str(call.get("name") or "tool")
+                tools.append({"name": tname, "summary": _tool_summary(tname, call.get("args"))})
+        if not text and not tools:
+            return
+        if not text and tools and items and items[-1]["role"] == "assistant":
+            items[-1]["tools"].extend(tools)
+            if ts:
+                items[-1]["ts"] = ts
+        else:
+            clipped, truncated = _clip(text) if text else ("", False)
+            items.append({"role": "assistant", "text": clipped, "tools": tools, "ts": ts,
+                          "truncated": truncated or content_truncated})
+
+
+def _read_jsonl_history(transcript: Path | None, append_fn, *, limit: int = 80) -> list[dict]:
+    """Read recent turns from a JSONL transcript incrementally with stat caching."""
     if transcript is None:
         return []
     try:
@@ -210,7 +261,7 @@ def read_claude_history(session_id: str, *, limit: int = 80, path: Path | None =
                     except ValueError:
                         break
                 new_offset = fh.tell()
-                _append_record(items, decoded)
+                append_fn(items, decoded)
     except OSError:
         return []
 
@@ -224,6 +275,33 @@ def read_claude_history(session_id: str, *, limit: int = 80, path: Path | None =
             mtime_ns=st.st_mtime_ns, size=st.st_size, offset=new_offset, items=items,
         )
     return [dict(item, tools=list(item["tools"])) for item in items[-limit:]]
+
+
+def read_claude_history(session_id: str, *, limit: int = 80, path: Path | None = None) -> list[dict]:
+    """Read recent user/assistant turns from a Claude Code JSONL transcript incrementally."""
+    transcript = path if path is not None else claude_transcript(session_id)
+    return _read_jsonl_history(transcript, _append_record, limit=limit)
+
+
+def agy_brain() -> Path:
+    configured = os.environ.get("ORRERY_AGY_BRAIN")
+    if configured:
+        return Path(configured)
+    return Path(os.path.expanduser("~")) / ".gemini" / "antigravity-cli" / "brain"
+
+
+def agy_transcript(conversation_id: str) -> Path | None:
+    """Return the JSONL transcript file for an Antigravity CLI conversation id, if any."""
+    if not valid(conversation_id):
+        return None
+    path = agy_brain() / conversation_id.lower() / ".system_generated" / "logs" / "transcript.jsonl"
+    return path if path.is_file() else None
+
+
+def read_agy_history(conversation_id: str, *, limit: int = 80, path: Path | None = None) -> list[dict]:
+    """Read recent user/assistant turns from an Antigravity CLI JSONL transcript incrementally."""
+    transcript = path if path is not None else agy_transcript(conversation_id)
+    return _read_jsonl_history(transcript, _append_agy_record, limit=limit)
 
 
 def agy_conversations() -> Path:
