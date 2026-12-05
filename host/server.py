@@ -406,7 +406,7 @@ async def screen(request):
 
 
 async def history(request):
-    """Structured conversation history from the agent's transcript (Claude Code JSONL)."""
+    """Structured conversation history from the agent's transcript (Claude Code / Antigravity JSONL)."""
     try:
         agent = request.app[MANAGER].get(request.match_info["name"])
     except KeyError:
@@ -415,14 +415,21 @@ async def history(request):
         limit = int(request.query.get("limit", "80"))
     except ValueError:
         return error("limit must be an integer")
-    if agent.program != "claude" or not agent.conversation:
+    if agent.program not in ("claude", "agy"):
         return web.json_response(dict(supported=False, messages=[]))
-    transcript = conversations.claude_transcript(agent.conversation)
+    if not agent.conversation:
+        return web.json_response(dict(supported=True, messages=[]))
+    if agent.program == "claude":
+        transcript = conversations.claude_transcript(agent.conversation)
+        reader = conversations.read_claude_history
+    else:
+        transcript = conversations.agy_transcript(agent.conversation)
+        reader = conversations.read_agy_history
     if transcript is None:
         return web.json_response(dict(supported=True, messages=[]))
     loop = asyncio.get_running_loop()
     messages = await loop.run_in_executor(
-        None, lambda: conversations.read_claude_history(agent.conversation, limit=limit, path=transcript)
+        None, lambda: reader(agent.conversation, limit=limit, path=transcript)
     )
     return web.json_response(dict(supported=True, messages=messages))
 

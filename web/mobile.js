@@ -178,7 +178,7 @@ function renderChatHeader() {
   $('m-quick').hidden = !(running && s === 'attention');
 
   if (!userPickedView) {
-    chatView = agent.program === 'claude' ? 'history' : 'screen';
+    chatView = (agent.program === 'claude' || agent.program === 'agy') ? 'history' : 'screen';
   }
   $('m-view-history').classList.toggle('on', chatView === 'history');
   $('m-view-screen').classList.toggle('on', chatView === 'screen');

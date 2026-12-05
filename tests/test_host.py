@@ -209,13 +209,39 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(f"{TOKEN_COOKIE}=tok-mob", response.headers.get("Set-Cookie", ""))
         self.app[SETTINGS]["auth_token"] = None
 
-        # Create a stopped agy agent -> history unsupported, submit/input -> 409.
+        # Create a stopped agy agent -> history supported (empty until transcript exists), submit/input -> 409.
         status, _ = await self.post("/api/agents", dict(
             name="mobagy", program="agy", cwd=self.tmp.name, start=False))
         self.assertEqual(status, 200)
         async with self.http.get(self.base + "/api/agents/mobagy/history") as response:
             self.assertEqual(response.status, 200)
-            self.assertEqual(await response.json(), {"supported": False, "messages": []})
+            self.assertEqual(await response.json(), {"supported": True, "messages": []})
+
+        # Once agy has a conversation transcript, /history returns its turns.
+        cid = "55555555-5555-5555-5555-555555555555"
+        brain = Path(self.tmp.name) / "agy_brain"
+        tpath = brain / cid / ".system_generated" / "logs" / "transcript.jsonl"
+        tpath.parent.mkdir(parents=True)
+        tpath.write_text(
+            json.dumps({"type": "USER_INPUT", "created_at": "2026-12-05T03:00:00Z", "content": "hi agy"}) + "\n"
+            + json.dumps({"type": "PLANNER_RESPONSE", "created_at": "2026-12-05T03:00:01Z", "content": "hello!"}) + "\n",
+            encoding="utf-8",
+        )
+        self.app[MANAGER].conversation_seen("mobagy", cid)
+        old_brain = os.environ.get("ORRERY_AGY_BRAIN")
+        os.environ["ORRERY_AGY_BRAIN"] = str(brain)
+        try:
+            async with self.http.get(self.base + "/api/agents/mobagy/history") as response:
+                self.assertEqual(response.status, 200)
+                hdata = await response.json()
+            self.assertTrue(hdata["supported"])
+            self.assertEqual([(m["role"], m["text"]) for m in hdata["messages"]],
+                             [("user", "hi agy"), ("assistant", "hello!")])
+        finally:
+            if old_brain is None:
+                os.environ.pop("ORRERY_AGY_BRAIN", None)
+            else:
+                os.environ["ORRERY_AGY_BRAIN"] = old_brain
         status, _ = await self.post("/api/agents/mobagy/submit", dict(text="hi"))
         self.assertEqual(status, 409)
         status, _ = await self.post("/api/agents/mobagy/input", dict(data="\x1b"))

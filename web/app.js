@@ -145,7 +145,7 @@ function renderStage() {
   $('btn-stop').hidden = !running;
   $('btn-remove').hidden = !agent;
   $('composer').hidden = !running;
-  const canHistory = Boolean(agent && agent.program === 'claude');
+  const canHistory = Boolean(agent && (agent.program === 'claude' || agent.program === 'agy'));
   $('stage-mode').hidden = !canHistory;
   if (!canHistory && stageMode === 'history') stageMode = 'terminal';
   $('mode-term').classList.toggle('on', stageMode === 'terminal');
