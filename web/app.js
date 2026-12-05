@@ -16,6 +16,11 @@ const WAITING = {
   'you typed in this terminal': 'このターミナルに入力があったため、次の待機まで待っています',
   settling: 'まもなく通知します', 'wake limit reached': '1 時間に起こせる回数の上限に達しました',
 };
+// The key each CLI reads the system clipboard's image on. The host runs on
+// this PC, so the agent can read the same clipboard the page pastes from.
+// Claude Code on Windows binds image paste to Alt+V (its Ctrl+V is for WSL
+// and macOS); Antigravity reads the clipboard, image or text, on Ctrl+V.
+const IMAGE_PASTE_KEY = {claude: '\x1bv', agy: '\x16'};
 const XTERM_THEME = {
   background: '#0b0d11', foreground: '#ece5d6', cursor: '#f2b65a', cursorAccent: '#0b0d11',
   selectionBackground: 'rgba(242,182,90,.28)',
@@ -179,6 +184,19 @@ function attach(name) {
   // Before the replay is drawn, anything xterm "types" is its own answers to
   // queries in old output; the live program must not receive those.
   term.onData((data) => { if (view.synced) send(view, {type: 'input', data}); });
+  // xterm.js turns Ctrl+V into ^V, which Claude Code on Windows ignores, so
+  // nothing could be pasted into it. Let the browser paste instead: text
+  // arrives as a (bracketed) paste, an image as the CLI's own paste key.
+  // Antigravity keeps ^V, on which it reads the clipboard itself.
+  term.attachCustomKeyEventHandler((event) => !(
+    agentNamed(name) && agentNamed(name).program === 'claude' && event.code === 'KeyV'
+    && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey));
+  holder.addEventListener('paste', (event) => {
+    if (!pastedImageOnly(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();  // xterm.js would paste an empty text.
+    if (view.synced) pasteImage(view);
+  }, true);
   new ResizeObserver(() => { if (!holder.hidden) fitView(view); }).observe(holder);
   connect(view);
   return view;
@@ -219,6 +237,22 @@ function send(view, message) {
     return true;
   }
   return false;
+}
+
+// A paste of an image and no text (a screenshot, "Copy image").
+function pastedImageOnly(event) {
+  const data = event.clipboardData;
+  if (!data || data.getData('text/plain')) return false;
+  return [...data.items].some((item) => item.kind === 'file' && item.type.startsWith('image/'));
+}
+
+// Have the agent attach the clipboard's image to its prompt, as if its own
+// paste key had been pressed in the terminal (the host counts it as typing,
+// so no mail notice is typed after it).
+function pasteImage(view) {
+  const agent = agentNamed(view.name);
+  const key = agent && IMAGE_PASTE_KEY[agent.program];
+  return Boolean(key) && send(view, {type: 'input', data: key});
 }
 
 function sync(view) {
@@ -267,6 +301,22 @@ $('prompt').addEventListener('keydown', (event) => {
     event.preventDefault();
     send(currentView(), {type: 'interrupt'});
   }
+});
+
+// A textarea cannot hold an image, so a pasted one goes straight to the
+// agent's own prompt; the text written here follows it on SEND.
+let noteTimer = null;
+$('prompt').addEventListener('paste', (event) => {
+  if (!pastedImageOnly(event)) return;
+  event.preventDefault();
+  const view = currentView();
+  const sent = Boolean(view && view.synced) && pasteImage(view);
+  const note = $('composer-note');
+  note.textContent = sent ? '📎 画像をエージェントの入力欄に添付しました。続けて書いて送れます。'
+    : '画像を添付できませんでした（ターミナルに接続していません）。';
+  note.hidden = false;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => { note.hidden = true; }, 6000);
 });
 
 $('btn-interrupt').addEventListener('click', () => send(currentView(), {type: 'interrupt'}));

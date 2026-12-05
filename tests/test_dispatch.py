@@ -64,6 +64,45 @@ class ScreenStateTest(unittest.TestCase):
         self.assertEqual(activity.screen_state("claude", typed), "idle")
         self.assertEqual(activity.screen_state("claude", CLAUDE_NO_PROMPT), "unclear")
 
+    def test_transcript_above_the_input_box_is_not_a_dialog(self):
+        # The person's numbered prompt, echoed behind the prompt mark, and the
+        # agent's own questions read like dialog markers; the input box below
+        # says the CLI is taking input, so none of it is a dialog.
+        said = ["> 1. スクロールを直して", "  2. 画像も貼りたい", "",
+                "● Do you want to merge it as well? (y/n)", ""]
+        self.assertEqual(activity.screen_state("claude", said + CLAUDE_IDLE_GT[-4:]), "idle")
+        self.assertEqual(activity.screen_state("claude", said + CLAUDE_BUSY), "busy")
+        # Antigravity draws an earlier prompt under a rule of its own.
+        agy = [RULE, "> 1. スクロールを直して", "", "  Do you want to merge it as well?", ""]
+        self.assertEqual(activity.screen_state("agy", agy + AGY_IDLE[1:]), "idle")
+        self.assertEqual(activity.screen_state("agy", agy + AGY_BUSY[2:]), "busy")
+
+    def test_dialog_is_read_at_the_bottom_only(self):
+        # No input box (Claude between redraws, or in another view): an old
+        # numbered prompt high up is still not a dialog.
+        far = ["> 1. スクロールを直して"] + ["  text"] * 25 + ["  ⏵⏵ auto mode on"]
+        self.assertEqual(activity.screen_state("claude", far), "unclear")
+        # A real dialog under a long transcript, with blank rows below it.
+        tall = ["  text"] * 25 + CLAUDE_PERMISSION + ["", ""]
+        self.assertEqual(activity.screen_state("claude", tall), "dialog")
+
+    def test_lines_survive_a_half_overwritten_wide_character(self):
+        import pyte
+
+        screen = pyte.Screen(10, 2)
+        stream = pyte.Stream(screen)
+        stream.feed("日本語\x1b[1;1Ha")  # "a" over the left half of 日.
+        with self.assertRaises(IndexError):
+            screen.display  # pyte's own rendering fails on it.
+        self.assertEqual(activity.lines(screen), ["a 本語", ""])
+        stream.feed("\x1b[2;1H語x")
+        self.assertEqual(activity.lines(screen)[1], "語x")
+
+    def test_input_box_needs_its_closing_rule(self):
+        self.assertTrue(activity.input_box(CLAUDE_IDLE))
+        self.assertTrue(activity.input_box([RULE, "> line one", "  line two", RULE]))
+        self.assertFalse(activity.input_box([RULE, "> an old prompt", "", "● output"]))
+
 
 class ClaudeActivityTest(unittest.TestCase):
     """The screen's busy marker beats a hook; a screen it cannot read does not."""
@@ -114,7 +153,7 @@ class TypedTest(unittest.TestCase):
         for data in ("\x1b[I", "\x1b[O", "\x1b[?1;2c", "\x1b[12;40R", "\x1b[A", "\x1bOB",
                      "\x1b]11;rgb:0b0b/0d0d/1111\x1b\\", "\x1b[<0;10;5M", "\x1bP>|xterm\x1b\\"):
             self.assertFalse(typed(data), repr(data))
-        for data in ("a", "hello", "\r", "\x7f", "\x1b[Ax"):
+        for data in ("a", "hello", "\r", "\x7f", "\x1b[Ax", "\x1bv", "\x16"):
             self.assertTrue(typed(data), repr(data))
 
 

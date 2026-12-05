@@ -102,7 +102,11 @@ button,input,select,textarea{font:inherit;color:inherit}
 .stage .title{font-family:var(--serif);font-size:18px;font-weight:500;color:var(--ink);letter-spacing:.01em}
 .term-frame{flex:1;min-height:0;margin:12px 12px 0;border:1px solid var(--hair);border-radius:10px;background:var(--bg);display:flex}
 .terminals{flex:1;position:relative;min-height:0}
-.term{position:absolute;inset:0;padding:8px 6px 6px 12px}
+/* The gap is the holder's inset, not its padding: FitAddon sizes the terminal
+   from the holder's computed height and width, which under border-box would
+   include padding, giving a row and columns more than fit (the last line of
+   the screen then hangs below the frame and cannot be scrolled to). */
+.term{position:absolute;inset:8px 6px 6px 12px}
 .term .xterm{height:100%}
 .term .xterm-viewport{scrollbar-color:var(--elev) transparent}
 
@@ -112,6 +116,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .composer .label{font-size:9px;letter-spacing:.2em;color:var(--ink-faint)}
 .composer .who-row{display:flex;gap:8px;align-items:center;font-family:var(--serif);font-size:14px;overflow:hidden;white-space:nowrap}
 .composer .keys{font-size:9px;color:var(--ink-faint);line-height:1.5}
+.composer .note{font-size:10px;color:var(--amber);line-height:1.5}
 .composer textarea{resize:none;background:var(--panel-2);border:1px solid var(--hair);border-radius:8px;padding:8px 10px;color:var(--ink);line-height:1.5}
 .composer textarea:focus{outline:none;border-color:rgb(var(--theme-accent-rgb) / .45)}
 .composer .send{display:flex;flex-direction:column;justify-content:center;gap:8px}

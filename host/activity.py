@@ -5,32 +5,71 @@ in a dialog, Enter would pick an option (Claude's trust prompt defaults to
 "No, exit"). So a dialog on screen always means "not idle", and each CLI's
 own busy marker overrides whatever a hook last said.
 
+Both CLIs draw their input box (a rule, the prompt mark, a rule) only while
+they take input: a question for the person replaces it. So while the box is
+on screen nothing above it is a dialog, whatever it says. That matters,
+because the transcript above repeats the person's own prompts behind the
+same mark ("> 1. fix the scroll" reads like the option "❯ 1. Yes") and the
+agent's words ("Do you want to…"). Without the box, only the bottom of the
+screen, where a dialog draws itself, is read for one.
+
 Markers were read from Claude Code 2.1 and Antigravity CLI 1.5 screens.
 """
 from __future__ import annotations
 
 import re
 
+from wcwidth import wcwidth  # pyte's own dependency, for its idea of a wide character.
+
 # Selection lists and confirmations of either CLI.
 DIALOG = re.compile(
     r"Enter to confirm|enter Confirm|↑/↓ Navigate|Do you want to|Do you trust"
     r"|trust this folder|\(y/n\)|^\s*[❯>]\s*\d+\.\s", re.IGNORECASE | re.MULTILINE)
 CLAUDE_BUSY = re.compile(r"esc to interrupt", re.IGNORECASE)
-# Claude's prompt box: a horizontal rule, then the prompt mark. Claude Code
-# usually draws "❯", but a live agent under the host drew ">" (2.1.330, the
-# same version that drew "❯" elsewhere), so either counts.
-CLAUDE_RULE = re.compile(r"^\s*─{8,}\s*$")
-CLAUDE_PROMPT = ("❯", ">")
+# The input box of either CLI: a horizontal rule, then the prompt mark.
+# Claude Code usually draws "❯", but a live agent under the host drew ">"
+# (2.1.330, the same version that drew "❯" elsewhere); Antigravity draws ">".
+RULE = re.compile(r"^\s*─{8,}\s*$")
+PROMPT_MARKS = ("❯", ">")
+BOX_ROWS = 12     # The input box sits within this many rows of the bottom.
+BOX_HEIGHT = 10   # Rule to rule: a prompt of several lines makes the box taller.
+DIALOG_ROWS = 20  # A dialog's question and options sit this close to the bottom.
 AGY_IDLE_FOOTER = re.compile(r"^\s*\? for shortcuts")
 AGY_BUSY = re.compile(r"esc to cancel", re.IGNORECASE)
 
 
 def lines(screen) -> list[str]:
-    return [line.rstrip() for line in screen.display]
+    """The screen's rows as text, like pyte's ``screen.display``.
+
+    ``display`` raises IndexError on the right half of a wide character
+    whose left half was overwritten (ConPTY repaints Japanese text from the
+    middle), and one such cell would stop every activity check; here it
+    reads as the blank a terminal shows.
+    """
+    rows = []
+    for y in range(screen.lines):
+        line, cells, right_half = screen.buffer[y], [], False
+        for x in range(screen.columns):
+            char = line[x].data
+            if right_half:
+                right_half = False
+                continue
+            cells.append(char or " ")
+            right_half = bool(char) and wcwidth(char[0]) == 2
+        rows.append("".join(cells).rstrip())
+    return rows
 
 
 def dialog(text: str) -> bool:
     return bool(DIALOG.search(text))
+
+
+def bottom(rows: list[str], count: int) -> list[str]:
+    """The last ``count`` rows above any blank rows at the very bottom."""
+    end = len(rows)
+    while end and not rows[end - 1].strip():
+        end -= 1
+    return rows[max(0, end - count):end]
 
 
 def screen_state(program: str, rows: list[str]) -> str:
@@ -40,25 +79,30 @@ def screen_state(program: str, rows: list[str]) -> str:
     its prompt box: then the hooks decide (Session.refresh), since a change
     in how Claude draws itself must not hide a finished turn.
     """
-    text = "\n".join(rows)
-    if dialog(text):
+    box = input_box(rows)
+    if not box and dialog("\n".join(bottom(rows, DIALOG_ROWS))):
         return "dialog"
     if program == "agy":
         footer = next((row for row in reversed(rows) if row.strip()), "")
         if AGY_BUSY.search(footer):
             return "busy"
         return "idle" if AGY_IDLE_FOOTER.match(footer) else "busy"
-    if CLAUDE_BUSY.search(text):
+    if CLAUDE_BUSY.search("\n".join(rows)):
         return "busy"
-    return "idle" if claude_prompt(rows) else "unclear"
+    return "idle" if box else "unclear"
 
 
-def claude_prompt(rows: list[str]) -> bool:
-    """Claude's prompt box near the bottom: a rule, then a line opening with the mark.
+def input_box(rows: list[str]) -> bool:
+    """The CLI's input box near the bottom: a rule, a line opening with the
+    prompt mark, and a closing rule below it.
 
-    Requiring the rule keeps an earlier prompt in the scrollback, or a ">"
-    in the agent's own output, from passing for the live prompt.
+    Requiring both rules keeps an earlier prompt in the scrollback (which
+    Antigravity draws under a rule of its own), or a ">" in the agent's
+    output, from passing for the live prompt.
     """
-    tail = rows[-12:]
-    return any(CLAUDE_RULE.match(above) and row.lstrip().startswith(CLAUDE_PROMPT)
-               for above, row in zip(tail, tail[1:]))
+    tail = rows[-BOX_ROWS:]
+    for top, row in enumerate(tail[:-2]):
+        if RULE.match(row) and tail[top + 1].lstrip().startswith(PROMPT_MARKS):
+            if any(RULE.match(below) for below in tail[top + 2:top + 1 + BOX_HEIGHT]):
+                return True
+    return False
