@@ -38,6 +38,9 @@ let mailFilter = 'ALL';
 let mailMessages = [];
 const openMail = new Set();
 const terminals = new Map();  // lower-case name -> view
+let stageMode = 'terminal';   // 'terminal' | 'history'
+let historySig = '';
+const openHistoryTools = new Set();
 
 async function api(method, path, body) {
   const response = await fetch(path, {
@@ -142,6 +145,13 @@ function renderStage() {
   $('btn-stop').hidden = !running;
   $('btn-remove').hidden = !agent;
   $('composer').hidden = !running;
+  const canHistory = Boolean(agent && agent.program === 'claude');
+  $('stage-mode').hidden = !canHistory;
+  if (!canHistory && stageMode === 'history') stageMode = 'terminal';
+  $('mode-term').classList.toggle('on', stageMode === 'terminal');
+  $('mode-history').classList.toggle('on', stageMode === 'history');
+  $('terminals').hidden = stageMode !== 'terminal';
+  $('history-view').hidden = stageMode !== 'history';
   if (agent) {
     const img = face(agent.name, 'face sm');
     $('composer-face').replaceWith(Object.assign(img, {id: 'composer-face'}));
@@ -149,6 +159,54 @@ function renderStage() {
   }
   for (const [key, view] of terminals) view.el.hidden = !same(key, selected);
   if (agent) attach(agent.name);
+  if (stageMode === 'history' && agent) refreshHistory();
+}
+
+async function refreshHistory(force = false) {
+  const agent = current();
+  const box = $('history-view');
+  if (!agent || stageMode !== 'history') return;
+  try {
+    const data = await api('GET', `/api/agents/${encodeURIComponent(agent.name)}/history?limit=120`);
+    const msgs = data.messages || [];
+    const sig = `${agent.name}:${msgs.length}:${msgs.length ? msgs[msgs.length - 1].ts + (msgs[msgs.length - 1].text || '').length + (msgs[msgs.length - 1].tools || []).length : ''}`;
+    if (!force && sig === historySig) return;
+    historySig = sig;
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    const prevScrollTop = box.scrollTop;
+    box.replaceChildren();
+    if (!msgs.length) {
+      box.append(el('p', {className: 'h-empty', textContent: 'まだ会話履歴がありません。プロンプトを送るとここに表示されます。'}));
+      return;
+    }
+    msgs.forEach((m, idx) => {
+      if (m.role === 'system') {
+        box.append(el('div', {className: 'h-sys', textContent: m.text}));
+        return;
+      }
+      const card = el('div', {className: `h-msg ${m.role}`});
+      const who = m.role === 'user' ? 'YOU' : agent.name;
+      card.append(el('div', {className: 'h-meta'}, el('span', {textContent: who}), m.ts ? el('span', {textContent: ago(m.ts)}) : null));
+      if (m.text) card.append(el('div', {textContent: m.text}));
+      if (m.tools && m.tools.length) {
+        const tkey = `${agent.name}:${idx}:${m.ts || ''}`;
+        const det = el('details', {className: 'h-tools', open: openHistoryTools.has(tkey)});
+        det.addEventListener('toggle', () => {
+          if (det.open) openHistoryTools.add(tkey); else openHistoryTools.delete(tkey);
+        });
+        det.append(el('summary', {textContent: `ツール呼び出し (${m.tools.length}件)`}));
+        const ul = el('ul');
+        for (const t of m.tools) {
+          ul.append(el('li', {}, el('code', {textContent: t.name}), t.summary ? ` ${t.summary}` : ''));
+        }
+        det.append(ul);
+        card.append(det);
+      }
+      box.append(card);
+    });
+    if (atBottom || force) box.scrollTop = box.scrollHeight;
+    else box.scrollTop = prevScrollTop;
+  } catch (_) {}
 }
 
 function select(name) {
@@ -496,6 +554,19 @@ async function act(path, body) {
   try { await api('POST', path, body); } catch (error) { alert(error.message); }
   refresh();
 }
+
+$('mode-term').addEventListener('click', () => {
+  stageMode = 'terminal';
+  renderStage();
+  const view = currentView();
+  if (view) requestAnimationFrame(() => fitView(view));
+});
+$('mode-history').addEventListener('click', () => {
+  stageMode = 'history';
+  historySig = '';
+  renderStage();
+  refreshHistory(true);
+});
 
 $('btn-start').addEventListener('click', () => act(`/api/agents/${encodeURIComponent(selected)}/start`, {resume: false, ...size()}));
 $('btn-resume').addEventListener('click', () => act(`/api/agents/${encodeURIComponent(selected)}/start`, {resume: true, ...size()}));

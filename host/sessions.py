@@ -45,12 +45,19 @@ def typed(data: str) -> bool:
 # would draw at the wrong place.
 QUERIES = re.compile(r"\x1b\[[?>=]?\d*[nc]|\x1b\[\??u|\x1b\[1[48]t"
                      r"|\x1b\][0-9]+;\?(?:\x07|\x1b\\)", re.DOTALL)
+# ConPTY / Claude Code TUI redraws frequently emit ESC[3J (Erase Scrollback),
+# wiping xterm.js's scrollback buffer so the user cannot scroll up.
+CLEAR_SCROLLBACK = re.compile(r"\x1b\[3J")
+HOOK_GRACE = 15.0  # Claude without any hook by then: fall back to the screen.
+STUCK_BUSY = 30.0  # Claude busy by hook but quiet at its prompt this long: idle.
 
 
 def without_queries(data: str) -> str:
     return QUERIES.sub("", data)
-HOOK_GRACE = 15.0  # Claude without any hook by then: fall back to the screen.
-STUCK_BUSY = 30.0  # Claude busy by hook but quiet at its prompt this long: idle.
+
+
+def for_viewer(data: str) -> str:
+    return CLEAR_SCROLLBACK.sub("", data)
 
 
 @dataclass
@@ -127,11 +134,12 @@ class Session:
             self.stream.feed(data)
         except Exception:  # A sequence pyte cannot parse must not stop the terminal.
             pass
-        self.chunks.append(data)
-        self.chars += len(data)
+        clean = for_viewer(data)
+        self.chunks.append(clean)
+        self.chars += len(clean)
         while self.chars > REPLAY_CHARS and len(self.chunks) > 1:
             self.chars -= len(self.chunks.pop(0))
-        self.broadcast(("output", data))
+        self.broadcast(("output", clean))
 
     def _exited(self, proc) -> None:
         if proc is not self.proc:

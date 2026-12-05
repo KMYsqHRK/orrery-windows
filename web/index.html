@@ -18,6 +18,7 @@
   <div class="sub">AGENT COCKPIT · WINDOWS</div>
   <div class="spacer"></div>
   <div id="notice" class="notice" hidden></div>
+  <a href="/mobile" class="btn" title="スマホ向け画面へ切り替え">MOBILE</a>
   <button id="planetarium-btn" class="btn" type="button" title="Planetarium — すべてのエージェントとメールを大きく表示">PLANETARIUM</button>
   <div id="summary" class="summary"></div>
   <div id="clock" class="clock"></div>
@@ -34,12 +35,19 @@
       <span id="stage-title" class="title">—</span>
       <span id="stage-meta" class="meta"></span>
       <div class="spacer"></div>
+      <div id="stage-mode" class="seg" hidden>
+        <button type="button" id="mode-term" class="btn on">TERMINAL</button>
+        <button type="button" id="mode-history" class="btn">HISTORY</button>
+      </div>
       <button id="btn-start" class="btn" hidden>START</button>
       <button id="btn-resume" class="btn" hidden>RESUME</button>
       <button id="btn-stop" class="btn" hidden>STOP AGENT</button>
       <button id="btn-remove" class="btn danger" hidden>REMOVE</button>
     </div>
-    <div class="term-frame"><div id="terminals" class="terminals"></div></div>
+    <div class="term-frame">
+      <div id="terminals" class="terminals"></div>
+      <div id="history-view" class="history-view" hidden></div>
+    </div>
     <form id="composer" class="composer" hidden>
       <div class="who">
         <span class="label">PROMPT</span>

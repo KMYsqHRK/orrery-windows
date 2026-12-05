@@ -1,0 +1,460 @@
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const LABELS = {claude: 'Claude Code', agy: 'Antigravity'};
+const ACTIVITY = {
+  idle: '待機中', busy: '作業中', attention: '判断待ち', starting: '起動中',
+  stopped: '停止', exited: '終了',
+};
+
+let state = {agents: []};
+let activeTab = 'agents';
+let selected = new URLSearchParams(location.search).get('agent')
+  || localStorage.getItem('orrery-win.selected') || null;
+let chatView = 'history'; // 'history' | 'screen'
+let userPickedView = false;
+let mailFilter = 'ALL';
+let mailMessages = [];
+const openMail = new Set();
+let historySig = '';
+let screenSig = '';
+let pinnedBottom = true;
+const openTools = new Set();
+
+async function api(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: {'Content-Type': 'application/json', 'X-Orrery': '1'},
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
+}
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  for (const child of children) if (child != null) node.append(child);
+  return node;
+}
+
+function same(a, b) { return a != null && b != null && a.toLowerCase() === b.toLowerCase(); }
+function current() { return state.agents.find((a) => same(a.name, selected)) || null; }
+function stateOf(agent) { return agent.status === 'running' ? agent.activity : agent.status; }
+function folderName(path) { return (path || '').split(/[\\/]/).filter(Boolean).pop() || path; }
+
+function ago(ts) {
+  if (!ts) return '';
+  const seconds = Math.max(0, (Date.now() - new Date(ts).getTime()) / 1000);
+  if (Number.isNaN(seconds)) return '';
+  if (seconds < 60) return 'just now';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+  return `${Math.floor(seconds / 86400)}d`;
+}
+
+function face(agent) {
+  if (agent && agent.portrait) {
+    return el('img', {className: 'm-face', src: `/portraits/${encodeURIComponent(agent.portrait)}.png`, alt: ''});
+  }
+  return el('span', {className: 'm-face initial', textContent: ((agent && agent.name) || '?')[0].toUpperCase()});
+}
+
+function switchTab(tab) {
+  activeTab = tab;
+  for (const name of ['agents', 'chat', 'mail']) {
+    $(`tab-${name}`).hidden = name !== tab;
+  }
+  for (const btn of document.querySelectorAll('.m-nav-btn')) {
+    btn.classList.toggle('on', btn.dataset.tab === tab);
+  }
+  if (tab === 'chat') refreshChat(true);
+  if (tab === 'mail') refreshMail();
+}
+
+function selectAgent(name, openChat = true) {
+  const changed = !same(name, selected);
+  selected = name;
+  localStorage.setItem('orrery-win.selected', name);
+  if (changed) {
+    userPickedView = false;
+    historySig = '';
+    screenSig = '';
+    pinnedBottom = true;
+  }
+  renderAgents();
+  renderChatHeader();
+  if (openChat) switchTab('chat');
+}
+
+// Rendering ---------------------------------------------------------------
+
+function renderSummary() {
+  let busy = 0, idle = 0, attn = 0, unread = 0;
+  for (const a of state.agents) {
+    const s = stateOf(a);
+    if (s === 'busy') busy++;
+    else if (s === 'idle') idle++;
+    else if (s === 'attention') attn++;
+    unread += a.unread || 0;
+  }
+  const box = $('m-summary');
+  box.replaceChildren(
+    el('span', {textContent: `${busy} run · ${idle} wait`}),
+    attn ? el('span', {style: 'color:var(--amber);font-weight:600', textContent: `· ${attn} 要確認`}) : null,
+  );
+  const badgeAgents = $('m-badge-agents');
+  badgeAgents.hidden = attn === 0;
+  badgeAgents.textContent = String(attn);
+  const badgeMail = $('m-badge-mail');
+  badgeMail.hidden = unread === 0;
+  badgeMail.textContent = String(unread);
+}
+
+function renderAgents() {
+  const list = $('m-agents');
+  const q = $('m-filter').value.trim().toLowerCase();
+  list.replaceChildren();
+  $('m-agents-empty').hidden = state.agents.length > 0;
+  for (const agent of state.agents) {
+    const hay = `${agent.name} ${LABELS[agent.program] || ''} ${agent.cwd}`.toLowerCase();
+    if (q && !hay.includes(q)) continue;
+    const s = stateOf(agent);
+    const running = agent.status === 'running';
+    const card = el('li', {
+      className: `m-card${same(agent.name, selected) ? ' selected' : ''}${s === 'attention' ? ' attention' : ''}`,
+    });
+    const top = el('div', {className: 'm-card-top'},
+      face(agent),
+      el('div', {className: 'm-card-info'},
+        el('div', {className: 'm-card-name'},
+          el('span', {textContent: agent.name}),
+          el('span', {className: `m-pill ${agent.program}`, textContent: agent.program === 'claude' ? 'CLAUDE' : 'AGY'}),
+          s === 'attention' ? el('span', {className: 'm-pill attn', textContent: '要確認'}) : null,
+          agent.unread ? el('span', {className: 'm-badge', textContent: String(agent.unread)}) : null,
+        ),
+        el('div', {className: 'm-card-sub', textContent: folderName(agent.cwd)}),
+      ),
+    );
+    const foot = el('div', {className: 'm-card-foot'},
+      el('span', {className: `dot ${s}`}),
+      el('span', {textContent: ACTIVITY[s] || s}),
+      el('span', {className: 'spacer'}),
+    );
+    if (!running) {
+      const resumeBtn = el('button', {type: 'button', className: 'm-btn accent', textContent: 'RESUME'});
+      resumeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startAgent(agent.name, true);
+      });
+      foot.append(resumeBtn);
+    }
+    card.append(top, foot);
+    card.addEventListener('click', () => selectAgent(agent.name, true));
+    list.append(card);
+  }
+}
+
+function renderChatHeader() {
+  const agent = current();
+  if (!agent) {
+    $('m-chat-name').textContent = 'エージェント未選択';
+    $('m-chat-status').textContent = '';
+    $('m-chat-dot').className = 'dot';
+    $('m-btn-resume').hidden = true;
+    $('m-btn-start').hidden = true;
+    $('m-quick').hidden = true;
+    $('m-composer').hidden = true;
+    return;
+  }
+  const s = stateOf(agent);
+  const running = agent.status === 'running';
+  $('m-chat-name').textContent = agent.name;
+  $('m-chat-status').textContent = ACTIVITY[s] || s;
+  $('m-chat-dot').className = `dot ${s}`;
+  $('m-btn-resume').hidden = running;
+  $('m-btn-start').hidden = running;
+  $('m-composer').hidden = !running;
+  $('m-quick').hidden = !(running && s === 'attention');
+
+  if (!userPickedView) {
+    chatView = agent.program === 'claude' ? 'history' : 'screen';
+  }
+  $('m-view-history').classList.toggle('on', chatView === 'history');
+  $('m-view-screen').classList.toggle('on', chatView === 'screen');
+  $('m-history').hidden = chatView !== 'history';
+  $('m-screen').hidden = chatView !== 'screen';
+}
+
+function scrollToBottom(box) {
+  box.scrollTop = box.scrollHeight;
+  pinnedBottom = true;
+  $('m-jump-bottom').hidden = true;
+}
+
+async function refreshChat(force = false) {
+  const agent = current();
+  if (!agent || activeTab !== 'chat') return;
+  if (chatView === 'history') {
+    const box = $('m-history');
+    try {
+      const data = await api('GET', `/api/agents/${encodeURIComponent(agent.name)}/history?limit=120`);
+      if (!data.supported && !userPickedView) {
+        chatView = 'screen';
+        renderChatHeader();
+        refreshChat(true);
+        return;
+      }
+      const msgs = data.messages || [];
+      const last = msgs[msgs.length - 1];
+      const sig = `${agent.name}:${msgs.length}:${last ? `${last.ts}:${(last.text || '').length}:${(last.tools || []).length}` : ''}`;
+      if (!force && sig === historySig) return;
+      historySig = sig;
+      const prevScrollTop = box.scrollTop;
+      box.replaceChildren();
+      if (!msgs.length) {
+        box.append(el('p', {
+          className: 'm-empty',
+          textContent: data.supported
+            ? 'まだ会話履歴がありません。\n下の欄からプロンプトを送るか、「画面」タブでライブ表示を確認できます。'
+            : 'このエージェントは履歴ビュー未対応です。「画面」タブで確認してください。',
+        }));
+        return;
+      }
+      msgs.forEach((m, idx) => {
+        if (m.role === 'system') {
+          box.append(el('div', {className: 'm-sys', textContent: m.text}));
+          return;
+        }
+        const card = el('div', {className: `m-msg ${m.role}`});
+        const who = m.role === 'user' ? 'YOU' : agent.name;
+        card.append(el('div', {className: 'm-msg-meta'},
+          el('span', {textContent: who}),
+          m.ts ? el('span', {textContent: ago(m.ts)}) : null,
+        ));
+        if (m.text) card.append(el('div', {textContent: m.text}));
+        if (m.tools && m.tools.length) {
+          const tkey = `${agent.name}:${idx}:${m.ts || ''}`;
+          const det = el('details', {className: 'm-tools', open: openTools.has(tkey)});
+          det.addEventListener('toggle', () => {
+            if (det.open) openTools.add(tkey); else openTools.delete(tkey);
+          });
+          det.append(el('summary', {textContent: `ツール (${m.tools.length}件)`}));
+          const ul = el('ul');
+          for (const t of m.tools) {
+            ul.append(el('li', {}, el('code', {textContent: t.name}), t.summary ? ` ${t.summary}` : ''));
+          }
+          det.append(ul);
+          card.append(det);
+        }
+        box.append(card);
+      });
+      if (pinnedBottom || force) scrollToBottom(box);
+      else box.scrollTop = prevScrollTop;
+    } catch (_) {}
+  } else {
+    const pre = $('m-screen');
+    try {
+      const data = await api('GET', `/api/agents/${encodeURIComponent(agent.name)}/screen`);
+      const text = (data.rows || []).join('\n').trimEnd() || '(画面出力なし)';
+      const sig = `${agent.name}:${text}`;
+      if (!force && sig === screenSig) return;
+      screenSig = sig;
+      pre.textContent = text;
+      if (pinnedBottom || force) scrollToBottom(pre);
+    } catch (_) {
+      pre.textContent = '(起動していません)';
+    }
+  }
+}
+
+async function refreshMail() {
+  try {
+    const data = await api('GET', '/api/mail/recent?limit=80');
+    mailMessages = data.messages || [];
+    renderMail();
+  } catch (_) {}
+}
+
+function renderMail() {
+  const names = ['ALL', ...state.agents.map((a) => a.name)];
+  if (!names.includes(mailFilter)) mailFilter = 'ALL';
+  const chips = $('m-mail-chips');
+  chips.replaceChildren();
+  for (const name of names) {
+    const btn = el('button', {type: 'button', className: name === mailFilter ? 'on' : '', textContent: name});
+    btn.addEventListener('click', () => { mailFilter = name; renderMail(); });
+    chips.append(btn);
+  }
+  const filtered = mailFilter === 'ALL'
+    ? mailMessages
+    : mailMessages.filter((m) => same(m.sender, mailFilter)
+      || (m.recipients || '').split(/,\s*/).some((r) => same(r, mailFilter)));
+  const list = $('m-mail-list');
+  list.replaceChildren();
+  $('m-mail-empty').hidden = filtered.length > 0;
+  for (const m of filtered) {
+    const item = el('li', {className: `m-mail-item${openMail.has(m.id) ? ' open' : ''}`},
+      el('div', {className: 'm-mail-route'},
+        el('b', {textContent: m.sender}),
+        ' → ',
+        el('span', {textContent: m.recipients}),
+      ),
+      el('div', {className: 'm-mail-subj', textContent: m.subject}),
+      el('div', {className: 'm-mail-time', textContent: ago(m.created_ts)}),
+      el('div', {className: 'm-mail-body', textContent: m.body || ''}),
+    );
+    item.addEventListener('click', () => {
+      if (openMail.has(m.id)) openMail.delete(m.id); else openMail.add(m.id);
+      item.classList.toggle('open');
+    });
+    list.append(item);
+  }
+}
+
+async function refresh() {
+  try {
+    state = await api('GET', '/api/state');
+  } catch (_) {
+    return;
+  }
+  if (selected && !current()) selected = null;
+  if (!selected && state.agents.length) selected = state.agents[0].name;
+  renderSummary();
+  renderAgents();
+  renderChatHeader();
+  if (activeTab === 'chat') refreshChat(false);
+  if (activeTab === 'mail') refreshMail();
+}
+
+async function startAgent(name, resume) {
+  try {
+    await api('POST', `/api/agents/${encodeURIComponent(name)}/start`, {resume, rows: 30, cols: 100});
+  } catch (err) {
+    alert(err.message);
+  }
+  await refresh();
+}
+
+// Events ------------------------------------------------------------------
+
+$('m-brand').addEventListener('click', () => switchTab('agents'));
+$('m-filter').addEventListener('input', renderAgents);
+
+for (const btn of document.querySelectorAll('.m-nav-btn')) {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+}
+
+$('m-view-history').addEventListener('click', () => {
+  userPickedView = true;
+  chatView = 'history';
+  historySig = '';
+  pinnedBottom = true;
+  renderChatHeader();
+  refreshChat(true);
+});
+
+$('m-view-screen').addEventListener('click', () => {
+  userPickedView = true;
+  chatView = 'screen';
+  screenSig = '';
+  pinnedBottom = true;
+  renderChatHeader();
+  refreshChat(true);
+});
+
+for (const scroller of [$('m-history'), $('m-screen')]) {
+  scroller.addEventListener('scroll', () => {
+    const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+    pinnedBottom = nearBottom;
+    $('m-jump-bottom').hidden = nearBottom;
+  }, {passive: true});
+}
+
+$('m-jump-bottom').addEventListener('click', () => {
+  scrollToBottom(chatView === 'history' ? $('m-history') : $('m-screen'));
+});
+
+$('m-btn-resume').addEventListener('click', () => { if (selected) startAgent(selected, true); });
+$('m-btn-start').addEventListener('click', () => { if (selected) startAgent(selected, false); });
+
+for (const btn of document.querySelectorAll('.m-qbtn')) {
+  btn.addEventListener('click', async () => {
+    if (!selected) return;
+    try {
+      await api('POST', `/api/agents/${encodeURIComponent(selected)}/input`, {data: btn.dataset.input});
+      setTimeout(() => refresh(), 400);
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+}
+
+$('m-stop-btn').addEventListener('click', async () => {
+  if (!selected) return;
+  try {
+    await api('POST', `/api/agents/${encodeURIComponent(selected)}/input`, {data: '\x1b'});
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+const promptEl = $('m-prompt');
+promptEl.addEventListener('input', () => {
+  promptEl.style.height = 'auto';
+  promptEl.style.height = `${Math.min(promptEl.scrollHeight, 110)}px`;
+});
+
+$('m-composer').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const text = promptEl.value;
+  if (!selected || !text.trim()) return;
+  const btn = $('m-send-btn');
+  btn.disabled = true;
+  try {
+    await api('POST', `/api/agents/${encodeURIComponent(selected)}/submit`, {text});
+    promptEl.value = '';
+    promptEl.style.height = 'auto';
+    pinnedBottom = true;
+    setTimeout(() => refreshChat(true), 500);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('m-new-btn').addEventListener('click', () => {
+  $('m-create-error').hidden = true;
+  $('m-create').showModal();
+});
+
+$('m-create-form').addEventListener('submit', async (event) => {
+  if (event.submitter && event.submitter.value === 'cancel') return;
+  event.preventDefault();
+  const form = new FormData(event.target);
+  try {
+    const created = await api('POST', '/api/agents', {
+      name: form.get('name').trim(),
+      program: form.get('program'),
+      cwd: form.get('cwd').trim(),
+      resume: form.get('resume') === 'on',
+      start: true,
+      rows: 30,
+      cols: 100,
+    });
+    $('m-create').close();
+    event.target.reset();
+    selectAgent(created.name, true);
+    await refresh();
+  } catch (err) {
+    $('m-create-error').textContent = err.message;
+    $('m-create-error').hidden = false;
+  }
+});
+
+if (new URLSearchParams(location.search).get('agent')) {
+  switchTab('chat');
+}
+refresh();
+setInterval(refresh, 2500);

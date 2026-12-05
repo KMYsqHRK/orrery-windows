@@ -157,5 +157,87 @@ class TrackAgyTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.track())
 
 
+class ClaudeHistoryTest(unittest.TestCase):
+    def test_reads_turns_and_folds_tools(self):
+        import json
+        from host import conversations
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "11111111-1111-1111-1111-111111111111.jsonl"
+            lines = [
+                json.dumps({"type": "user", "timestamp": "2026-12-05T01:00:00Z",
+                            "message": {"content": "hello claude"}}),
+                json.dumps({"type": "user", "isMeta": True, "timestamp": "2026-12-05T01:00:01Z",
+                            "message": {"content": "meta ignored"}}),
+                json.dumps({"type": "assistant", "timestamp": "2026-12-05T01:00:02Z",
+                            "message": {"content": [{"type": "thinking", "thinking": "secret"}]}}),
+                json.dumps({"type": "assistant", "timestamp": "2026-12-05T01:00:03Z",
+                            "message": {"content": [{"type": "text", "text": "Checking files."}]}}),
+                json.dumps({"type": "assistant", "timestamp": "2026-12-05T01:00:04Z",
+                            "message": {"content": [{"type": "tool_use", "name": "Read",
+                                                     "input": {"file_path": "host/server.py"}}]}}),
+                json.dumps({"type": "user", "timestamp": "2026-12-05T01:00:05Z",
+                            "message": {"content": [{"type": "tool_result", "content": "ok"}]}}),
+                "{not valid json",
+                json.dumps({"type": "assistant", "timestamp": "2026-12-05T01:00:06Z",
+                            "message": {"content": [{"type": "text", "text": "All done!"}]}}),
+            ]
+            p.write_text("\n".join(lines), encoding="utf-8")
+            items = conversations.read_claude_history(p.stem, path=p)
+            self.assertEqual(len(items), 3)
+            self.assertEqual((items[0]["role"], items[0]["text"]), ("user", "hello claude"))
+            self.assertEqual(items[1]["role"], "assistant")
+            self.assertEqual(items[1]["text"], "Checking files.")
+            self.assertEqual(items[1]["tools"], [{"name": "Read", "summary": "host/server.py"}])
+            self.assertEqual((items[2]["role"], items[2]["text"]), ("assistant", "All done!"))
+
+    def test_incremental_cache_clip_and_filters(self):
+        import json
+        from host import conversations
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "22222222-2222-2222-2222-222222222222.jsonl"
+            big = "x" * (conversations.MAX_HISTORY_TEXT + 500)
+            lines = [
+                json.dumps({"type": "user", "isSidechain": True, "timestamp": "2026-12-05T01:00:00Z",
+                            "message": {"content": "sidechain ignored"}}),
+                json.dumps({"type": "user", "isCompactSummary": True, "timestamp": "2026-12-05T01:00:01Z",
+                            "message": {"content": "long summary"}}),
+                json.dumps({"type": "user", "timestamp": "2026-12-05T01:00:02Z",
+                            "message": {"content": "<command-name>/clear</command-name>"}}),
+                json.dumps({"type": "assistant", "timestamp": "2026-12-05T01:00:03Z",
+                            "message": {"content": [{"type": "text", "text": big}]}}),
+            ]
+            p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            items = conversations.read_claude_history(p.stem, path=p)
+            self.assertEqual(len(items), 2)
+            self.assertEqual(items[0]["role"], "system")
+            self.assertTrue(items[1]["truncated"])
+            self.assertLess(len(items[1]["text"]), len(big))
+
+            # Append one new turn; incremental reader picks it up.
+            with p.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "user", "timestamp": "2026-12-05T01:00:04Z",
+                                     "message": {"content": "follow up"}}) + "\n")
+            items2 = conversations.read_claude_history(p.stem, path=p)
+            self.assertEqual(len(items2), 3)
+            self.assertEqual((items2[2]["role"], items2[2]["text"]), ("user", "follow up"))
+
+    def test_incremental_read_after_empty_initial_items_does_not_drop_first_user_line(self):
+        import json
+        from host import conversations
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "33333333-3333-3333-3333-333333333333.jsonl"
+            p.write_text(json.dumps({"type": "file-history-snapshot", "snapshot": {}}) + "\n", encoding="utf-8")
+            self.assertEqual(conversations.read_claude_history(p.stem, path=p), [])
+            with p.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "user", "timestamp": "2026-12-05T01:00:10Z",
+                                     "message": {"content": "first real prompt"}}) + "\n")
+            items = conversations.read_claude_history(p.stem, path=p)
+            self.assertEqual(len(items), 1)
+            self.assertEqual((items[0]["role"], items[0]["text"]), ("user", "first real prompt"))
+
+
 if __name__ == "__main__":
     unittest.main()

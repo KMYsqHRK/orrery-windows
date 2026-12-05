@@ -194,6 +194,90 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 409)
         self.assertIn("error", data)
 
+    async def test_mobile_page_and_http_submit_input_and_history(self):
+        from host.server import MANAGER, SETTINGS, TOKEN_COOKIE
+
+        async with self.http.get(self.base + "/mobile") as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.content_type, "text/html")
+
+        # Token flow also works on /mobile.
+        self.app[SETTINGS]["auth_token"] = "tok-mob"
+        async with self.http.get(self.base + "/mobile?token=tok-mob", allow_redirects=False) as response:
+            self.assertEqual(response.status, 302)
+            self.assertEqual(response.headers["Location"], "/mobile")
+            self.assertIn(f"{TOKEN_COOKIE}=tok-mob", response.headers.get("Set-Cookie", ""))
+        self.app[SETTINGS]["auth_token"] = None
+
+        # Create a stopped agy agent -> history unsupported, submit/input -> 409.
+        status, _ = await self.post("/api/agents", dict(
+            name="mobagy", program="agy", cwd=self.tmp.name, start=False))
+        self.assertEqual(status, 200)
+        async with self.http.get(self.base + "/api/agents/mobagy/history") as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(await response.json(), {"supported": False, "messages": []})
+        status, _ = await self.post("/api/agents/mobagy/submit", dict(text="hi"))
+        self.assertEqual(status, 409)
+        status, _ = await self.post("/api/agents/mobagy/input", dict(data="\x1b"))
+        self.assertEqual(status, 409)
+
+        # Running agent receives HTTP submit and input.
+        status, _ = await self.post("/api/agents", dict(
+            name="mobe", program="claude", cwd=self.tmp.name, start=True))
+        self.assertEqual(status, 200)
+        status, _ = await self.post("/api/agents/mobe/submit", dict(text="hello mobile"))
+        self.assertEqual(status, 200)
+        status, _ = await self.post("/api/agents/mobe/input", dict(data="1\r"))
+        self.assertEqual(status, 200)
+        # Wait briefly for ECHO to output GOT HELLO MOBILE.
+        for _ in range(30):
+            async with self.http.get(self.base + "/api/agents/mobe/screen") as response:
+                rows = "\n".join((await response.json())["rows"])
+            if "GOT HELLO MOBILE" in rows:
+                break
+            await asyncio.sleep(0.1)
+        self.assertIn("GOT HELLO MOBILE", rows)
+        await self.post("/api/agents/mobe/stop")
+
+    async def test_http_submit_preserves_ws_viewer_owner(self):
+        from host.server import MANAGER
+
+        status, _ = await self.post("/api/agents", dict(
+            name="own1", program="claude", cwd=self.tmp.name, start=True))
+        self.assertEqual(status, 200)
+        session = self.app[MANAGER].session("own1")
+
+        async with self.http.ws_connect(self.base.replace("http", "ws") + "/ws/own1") as ws:
+            await ws.receive_json(timeout=5)  # hello
+            # Viewer claims ownership via resize.
+            await ws.send_json(dict(type="resize", rows=30, cols=100))
+            for _ in range(20):
+                if session.owner is not None:
+                    break
+                await asyncio.sleep(0.05)
+            owner_before = session.owner
+            self.assertIsNotNone(owner_before)
+
+            # HTTP submit must NOT clear session.owner.
+            status, _ = await self.post("/api/agents/own1/submit", dict(text="from phone"))
+            self.assertEqual(status, 200)
+            self.assertIs(session.owner, owner_before)
+
+            # Escape-only input (e.g. Up arrow) from the WS viewer is still forwarded.
+            written = []
+            orig_write = session.write
+            session.write = lambda data, **kw: (written.append(data), orig_write(data, **kw))
+            try:
+                await ws.send_json(dict(type="input", data="\x1b[A"))
+                for _ in range(20):
+                    if "\x1b[A" in written:
+                        break
+                    await asyncio.sleep(0.05)
+                self.assertIn("\x1b[A", written)
+            finally:
+                session.write = orig_write
+        await self.post("/api/agents/own1/stop")
+
     async def test_second_start_finds_the_running_host(self):
         from host import server
 
@@ -501,6 +585,11 @@ class RemoteAccessTest(unittest.TestCase):
             t2 = load_or_create_token(rotate=True, path=path)
             self.assertNotEqual(t1, t2)
             self.assertEqual(load_or_create_token(path=path), t2)
+
+    def test_for_viewer_strips_clear_scrollback(self):
+        from host.sessions import for_viewer
+
+        self.assertEqual(for_viewer("a\x1b[2J\x1b[3J\x1b[Hb\x1b[3Jc"), "a\x1b[2J\x1b[Hbc")
 
 
 if __name__ == "__main__":

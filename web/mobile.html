@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d11">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>ORRERY · Mobile</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/web/mobile.css">
+</head>
+<body>
+<header class="m-top">
+  <button type="button" id="m-brand" class="m-brand">ORR<span class="e">E</span>RY</button>
+  <div id="m-summary" class="m-summary"></div>
+  <a href="/" class="m-link">PC</a>
+</header>
+
+<main class="m-main">
+  <!-- AGENTS TAB -->
+  <section id="tab-agents" class="m-panel">
+    <div class="m-bar">
+      <input id="m-filter" class="m-search" placeholder="エージェントを検索…" autocomplete="off">
+      <button type="button" id="m-new-btn" class="m-btn accent">+ NEW</button>
+    </div>
+    <ul id="m-agents" class="m-cards"></ul>
+    <p id="m-agents-empty" class="m-empty" hidden>エージェントがいません。<br>+ NEW から作成できます。</p>
+  </section>
+
+  <!-- CHAT TAB -->
+  <section id="tab-chat" class="m-panel" hidden>
+    <div class="m-chat-head">
+      <div class="m-chat-who">
+        <span id="m-chat-dot" class="dot"></span>
+        <span id="m-chat-name" class="m-chat-name">—</span>
+        <span id="m-chat-status" class="m-chat-status"></span>
+      </div>
+      <div class="m-chat-actions">
+        <div class="m-seg">
+          <button type="button" id="m-view-history" class="m-seg-btn on">履歴</button>
+          <button type="button" id="m-view-screen" class="m-seg-btn">画面</button>
+        </div>
+        <button type="button" id="m-btn-resume" class="m-btn accent" hidden>RESUME</button>
+        <button type="button" id="m-btn-start" class="m-btn" hidden>START</button>
+      </div>
+    </div>
+
+    <div class="m-stage-wrap">
+      <div id="m-history" class="m-history"></div>
+      <pre id="m-screen" class="m-screen" hidden></pre>
+      <button type="button" id="m-jump-bottom" class="m-jump" hidden>↓ 最新へ</button>
+    </div>
+
+    <div id="m-quick" class="m-quick" hidden>
+      <span class="m-quick-label">判断待ち</span>
+      <button type="button" class="m-qbtn accent" data-input="1&#13;">1</button>
+      <button type="button" class="m-qbtn" data-input="2&#13;">2</button>
+      <button type="button" class="m-qbtn" data-input="3&#13;">3</button>
+      <button type="button" class="m-qbtn" data-input="&#13;">Enter</button>
+      <button type="button" class="m-qbtn danger" data-input="&#27;">Esc</button>
+    </div>
+
+    <form id="m-composer" class="m-composer">
+      <textarea id="m-prompt" rows="1" placeholder="プロンプトを入力…"></textarea>
+      <button type="button" id="m-stop-btn" class="m-btn danger" title="中断 (Esc)">■</button>
+      <button type="submit" id="m-send-btn" class="m-btn accent">送信</button>
+    </form>
+  </section>
+
+  <!-- MAIL TAB -->
+  <section id="tab-mail" class="m-panel" hidden>
+    <div id="m-mail-chips" class="m-chips"></div>
+    <ul id="m-mail-list" class="m-mail-list"></ul>
+    <p id="m-mail-empty" class="m-empty" hidden>まだメールがありません。</p>
+  </section>
+</main>
+
+<nav class="m-nav" aria-label="メニュー">
+  <button type="button" class="m-nav-btn on" data-tab="agents">
+    <span class="m-nav-label">AGENTS</span>
+    <span id="m-badge-agents" class="m-badge" hidden></span>
+  </button>
+  <button type="button" class="m-nav-btn" data-tab="chat">
+    <span class="m-nav-label">CHAT</span>
+  </button>
+  <button type="button" class="m-nav-btn" data-tab="mail">
+    <span class="m-nav-label">MAIL</span>
+    <span id="m-badge-mail" class="m-badge" hidden></span>
+  </button>
+</nav>
+
+<dialog id="m-create">
+  <form method="dialog" id="m-create-form">
+    <h2>NEW AGENT</h2>
+    <label>名前<input name="name" pattern="[A-Za-z][A-Za-z0-9_.\-]{0,63}" placeholder="空欄なら自動命名" autocomplete="off"></label>
+    <label>CLI
+      <select name="program">
+        <option value="claude">Claude Code</option>
+        <option value="agy">Antigravity</option>
+      </select>
+    </label>
+    <label>作業フォルダ（PC 上のパス）
+      <input name="cwd" required placeholder="C:\path\to\project" autocomplete="off">
+    </label>
+    <label class="m-check"><input type="checkbox" name="resume"> 直前の会話を続ける</label>
+    <p id="m-create-error" class="m-error" hidden></p>
+    <div class="m-dialog-actions">
+      <button value="cancel" class="m-btn" formnovalidate>CANCEL</button>
+      <button value="ok" class="m-btn accent">CREATE</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/web/mobile.js"></script>
+</body>
+</html>
