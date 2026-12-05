@@ -97,11 +97,22 @@ class ScreenStateTest(unittest.TestCase):
         self.assertEqual(activity.lines(screen), ["a 本語", ""])
         stream.feed("\x1b[2;1H語x")
         self.assertEqual(activity.lines(screen)[1], "語x")
+        stream.feed("\x1b[2;2Hb")  # "b" over the right half of 語: kept, not dropped.
+        self.assertEqual(activity.lines(screen)[1], "語bx")
 
     def test_input_box_needs_its_closing_rule(self):
         self.assertTrue(activity.input_box(CLAUDE_IDLE))
         self.assertTrue(activity.input_box([RULE, "> line one", "  line two", RULE]))
         self.assertFalse(activity.input_box([RULE, "> an old prompt", "", "● output"]))
+
+    def test_blank_rows_under_a_short_screen(self):
+        # Just started or after /clear: the box sits high, blank rows below it.
+        blank = [""] * 20
+        self.assertTrue(activity.input_box(CLAUDE_IDLE + blank))
+        self.assertEqual(activity.screen_state("claude", CLAUDE_IDLE + blank), "idle")
+        self.assertEqual(activity.screen_state("agy", AGY_IDLE + blank), "idle")
+        said = ["> 1. スクロールを直して", ""]
+        self.assertEqual(activity.screen_state("claude", said + CLAUDE_IDLE_GT[-4:] + blank), "idle")
 
 
 class ClaudeActivityTest(unittest.TestCase):
@@ -283,6 +294,19 @@ class DispatcherTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.dispatcher.tick(self.now), [])
         self.assertEqual(self.bob.written, [])
         self.assertEqual(self.manager.waiting, {"bob": "you typed in this terminal"})
+
+    async def test_one_failing_screen_does_not_stop_the_others(self):
+        broken = self.manager.sessions["alice"] = FakeSession("alice", self.now)
+
+        def fail(now):
+            raise IndexError("unreadable screen")
+        broken.refresh = fail
+        self.manager.sessions = {"alice": broken, "bob": self.bob}  # The broken one first.
+        refreshed = []
+        self.bob.refresh = lambda now: refreshed.append(now)
+        self.hub.send("alice", "bob", "hello", "body")
+        self.assertEqual(self.dispatcher.tick(self.now), ["bob"])
+        self.assertEqual(refreshed, [self.now])
 
     async def test_recipient_without_a_terminal_keeps_its_mail(self):
         self.hub.send("bob", "alice", "hello", "body")

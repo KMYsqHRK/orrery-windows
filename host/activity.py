@@ -53,7 +53,8 @@ def lines(screen) -> list[str]:
             char = line[x].data
             if right_half:
                 right_half = False
-                continue
+                if not char:  # The wide character's own right half.
+                    continue
             cells.append(char or " ")
             right_half = bool(char) and wcwidth(char[0]) == 2
         rows.append("".join(cells).rstrip())
@@ -100,7 +101,7 @@ def input_box(rows: list[str]) -> bool:
     Antigravity draws under a rule of its own), or a ">" in the agent's
     output, from passing for the live prompt.
     """
-    tail = rows[-BOX_ROWS:]
+    tail = bottom(rows, BOX_ROWS)  # A short screen leaves blank rows under the box.
     for top, row in enumerate(tail[:-2]):
         if RULE.match(row) and tail[top + 1].lstrip().startswith(PROMPT_MARKS):
             if any(RULE.match(below) for below in tail[top + 2:top + 1 + BOX_HEIGHT]):

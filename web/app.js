@@ -152,6 +152,7 @@ function renderStage() {
 }
 
 function select(name) {
+  if (!same(name, selected)) hideNote();  // The note was about the other agent.
   selected = name;
   localStorage.setItem('orrery-win.selected', name);
   renderRoster();
@@ -290,7 +291,10 @@ $('composer').addEventListener('submit', (event) => {
   event.preventDefault();
   const text = $('prompt').value;
   if (!text.trim()) return;
-  if (send(currentView(), {type: 'submit', text})) $('prompt').value = '';
+  if (send(currentView(), {type: 'submit', text})) {
+    $('prompt').value = '';
+    hideNote();  // The image went with this prompt.
+  }
 });
 
 $('prompt').addEventListener('keydown', (event) => {
@@ -306,6 +310,10 @@ $('prompt').addEventListener('keydown', (event) => {
 // A textarea cannot hold an image, so a pasted one goes straight to the
 // agent's own prompt; the text written here follows it on SEND.
 let noteTimer = null;
+function hideNote() {
+  clearTimeout(noteTimer);
+  $('composer-note').hidden = true;
+}
 $('prompt').addEventListener('paste', (event) => {
   if (!pastedImageOnly(event)) return;
   event.preventDefault();
@@ -316,7 +324,7 @@ $('prompt').addEventListener('paste', (event) => {
     : '画像を添付できませんでした（ターミナルに接続していません）。';
   note.hidden = false;
   clearTimeout(noteTimer);
-  noteTimer = setTimeout(() => { note.hidden = true; }, 6000);
+  noteTimer = setTimeout(hideNote, 6000);
 });
 
 $('btn-interrupt').addEventListener('click', () => send(currentView(), {type: 'interrupt'}));
