@@ -207,7 +207,8 @@ function attach(name) {
 // the replay is drawn at exactly that size first. Only then does this view
 // fit its own box; the resize makes ConPTY repaint the screen to match.
 function connect(view) {
-  const ws = new WebSocket(`ws://${location.host}/ws/${encodeURIComponent(view.name)}`);
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${location.host}/ws/${encodeURIComponent(view.name)}`);
   view.ws = ws;
   view.synced = false;
   ws.onopen = () => { view.retry = 0; };

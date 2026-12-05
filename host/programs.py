@@ -93,6 +93,7 @@ class Launch:
 
 def build(program: str, name: str, *, resume: bool = False, conversation: str | None = None,
           hub_db: str | None = None, host_url: str | None = None,
+          host_token: str | None = None,
           extra_args: list[str] | None = None) -> Launch:
     """The command line for one agent.
 
@@ -114,6 +115,8 @@ def build(program: str, name: str, *, resume: bool = False, conversation: str | 
         env["ORRERY_HUB_DB"] = hub_db
     if host_url:
         env["ORRERY_HOST_URL"] = host_url
+    if host_token:
+        env["ORRERY_HOST_TOKEN"] = host_token
     server_args = [str(MCP_SERVER), "--agent", name] + (["--db", hub_db] if hub_db else [])
     if program == "claude":
         mcp = folder / "mcp.json"

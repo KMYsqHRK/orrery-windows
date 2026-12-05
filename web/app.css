@@ -157,3 +157,21 @@ dialog .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
 dialog .path-row{display:flex;gap:6px}
 dialog .path-row input{flex:1;min-width:0}
 .error{color:var(--bad);font-size:12px;white-space:pre-wrap}
+
+/* Mobile / narrow viewport ---------------------------------------------- */
+@media (max-width: 900px){
+  html,body{height:auto;min-height:100dvh}
+  body{overflow-y:auto}
+  .top{flex-wrap:wrap;height:auto;padding:8px 12px;gap:8px}
+  .top .sub,.top .clock{display:none}
+  .layout{grid-template-columns:1fr;flex:none}
+  .pane{border-right:0;border-bottom:1px solid var(--hair)}
+  .roster .cards{flex-direction:row;overflow-x:auto;overflow-y:hidden;padding:8px 10px}
+  .roster .card{flex:0 0 210px}
+  .term-frame{min-height:52vh}
+  .composer{grid-template-columns:1fr;gap:8px}
+  .composer .keys{display:none}
+  .composer .send{flex-direction:row;justify-content:flex-end}
+  .mail-list{max-height:50vh}
+  dialog{width:min(420px,calc(100vw - 24px))}
+}

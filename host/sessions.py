@@ -271,11 +271,12 @@ class Session:
 
 class Manager:
     def __init__(self, loop: asyncio.AbstractEventLoop, *, hub_db: str | None = None,
-                 host_url: str | None = None, builder=None):
+                 host_url: str | None = None, host_token: str | None = None, builder=None):
         self.queued: dict[str, int] = {}  # Pending notices per agent, set by the dispatcher.
         self.waiting: dict[str, str] = {}  # Why those notices wait.
         self.paused: set[str] = set()  # Agents whose wake budget ran out.
         self.loop, self.hub_db, self.host_url = loop, hub_db, host_url
+        self.host_token = host_token
         self.builder = builder or programs.build  # Tests launch a stand-in program.
         self.hub = Hub(hub_db)
         self.path = programs.state_dir() / "agents.json"
@@ -366,7 +367,7 @@ class Manager:
             return session
         launch = self.builder(agent.program, agent.name, resume=resume,
                               conversation=agent.conversation, hub_db=self.hub_db,
-                              host_url=self.host_url)
+                              host_url=self.host_url, host_token=self.host_token)
         session.start(launch, agent.cwd, rows, cols)
         # Only a terminal that is up joins the hub (its MCP server, started by
         # the CLI, registers too, but takes longer).

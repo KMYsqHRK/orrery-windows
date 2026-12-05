@@ -24,11 +24,15 @@ def main() -> None:
         event, session_id = data.get("hook_event_name", ""), data.get("session_id", "")
     except (ValueError, AttributeError, OSError):
         return
+    headers = {"Content-Type": "application/json", "X-Orrery": "1"}
+    token = os.environ.get("ORRERY_HOST_TOKEN")
+    if token:
+        headers["X-Orrery-Token"] = token
     request = urllib.request.Request(
         url.rstrip("/") + "/api/hook", method="POST",
         data=json.dumps(dict(agent=agent, event=str(event)[:64],
                              session_id=str(session_id)[:64])).encode(),
-        headers={"Content-Type": "application/json", "X-Orrery": "1"})
+        headers=headers)
     # The host is on 127.0.0.1: never route through a system proxy.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:

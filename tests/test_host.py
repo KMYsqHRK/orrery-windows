@@ -84,6 +84,116 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
                                  headers={"Origin": f"http://localhost:{self.port}"}) as response:
             self.assertEqual(response.status, 200)
 
+    async def test_guard_allows_configured_remote_hosts(self):
+        from host.server import SETTINGS
+
+        self.app[SETTINGS]["allow_hosts"] = ["MyPC.tail1234.ts.net.", "100.64.1.2"]
+        async with self.http.get(
+            self.base + "/api/state",
+            headers={"Host": "mypc.tail1234.ts.net", "Origin": "https://mypc.tail1234.ts.net"},
+        ) as response:
+            self.assertEqual(response.status, 200)
+        async with self.http.get(
+            self.base + "/api/state",
+            headers={"Host": f"100.64.1.2:{self.port}", "Origin": f"http://100.64.1.2:{self.port}"},
+        ) as response:
+            self.assertEqual(response.status, 200)
+        async with self.http.get(
+            self.base + "/api/state",
+            headers={"Host": "mypc.tail1234.ts.net", "Origin": "https://evil.example"},
+        ) as response:
+            self.assertEqual(response.status, 403)
+        async with self.http.get(
+            self.base + "/api/state",
+            headers={"Host": "other.tail1234.ts.net"},
+        ) as response:
+            self.assertEqual(response.status, 403)
+
+    async def test_guard_enforces_token_and_blocks_funnel(self):
+        from host import server
+        from host.server import SETTINGS, TOKEN_COOKIE
+
+        self.app[SETTINGS]["allow_hosts"] = ["mypc.tail1234.ts.net"]
+        self.app[SETTINGS]["auth_token"] = "secret-token-123"
+
+        # Remote host without token -> 403.
+        async with self.http.get(
+            self.base + "/api/state",
+            headers={"Host": "mypc.tail1234.ts.net"},
+        ) as response:
+            self.assertEqual(response.status, 403)
+            self.assertEqual((await response.json())["error"], "auth_required")
+
+        # Loopback without token is also 403 (never exempted when remote is enabled).
+        async with self.http.get(self.base + "/api/state") as response:
+            self.assertEqual(response.status, 403)
+
+        # probe() still recognizes the running ORRERY host even when auth is enabled.
+        loop = asyncio.get_running_loop()
+        self.assertEqual(await loop.run_in_executor(None, server.probe, self.port), "orrery")
+
+        # Valid X-Orrery-Token header -> 200 (used by local hooks).
+        async with self.http.get(
+            self.base + "/api/state",
+            headers={"Host": "mypc.tail1234.ts.net", "X-Orrery-Token": "secret-token-123"},
+        ) as response:
+            self.assertEqual(response.status, 200)
+
+        # Funnel header -> 403 even with a valid token.
+        async with self.http.get(
+            self.base + "/api/state",
+            headers={
+                "Host": "mypc.tail1234.ts.net",
+                "X-Orrery-Token": "secret-token-123",
+                "Tailscale-Funnel-Request": "1",
+            },
+        ) as response:
+            self.assertEqual(response.status, 403)
+            self.assertEqual((await response.json())["error"], "funnel_not_allowed")
+
+        # Unauthenticated GET / returns a helpful HTML page (not raw JSON).
+        async with self.http.get(
+            self.base + "/",
+            headers={"Host": "mypc.tail1234.ts.net"},
+        ) as response:
+            self.assertEqual(response.status, 403)
+            self.assertEqual(response.content_type, "text/html")
+            self.assertIn("?token=", await response.text())
+
+        # First visit with ?token=... sets HttpOnly Lax Secure cookie and strips token from URL.
+        async with self.http.get(
+            self.base + "/?token=secret-token-123&agent=alice",
+            headers={"Host": "mypc.tail1234.ts.net", "X-Forwarded-Proto": "https"},
+            allow_redirects=False,
+        ) as response:
+            self.assertEqual(response.status, 302)
+            self.assertEqual(response.headers["Location"], "/?agent=alice")
+            set_cookie = response.headers.get("Set-Cookie", "")
+            self.assertIn(f"{TOKEN_COOKIE}=secret-token-123", set_cookie)
+            self.assertIn("HttpOnly", set_cookie)
+            self.assertIn("SameSite=Lax", set_cookie)
+            self.assertIn("Max-Age=", set_cookie)
+            self.assertIn("Secure", set_cookie)
+
+        # Subsequent request with cookie -> 200.
+        async with self.http.get(
+            self.base + "/api/state",
+            headers={"Host": "mypc.tail1234.ts.net", "Cookie": f"{TOKEN_COOKIE}=secret-token-123"},
+        ) as response:
+            self.assertEqual(response.status, 200)
+
+    async def test_pick_folder_rejects_remote_request(self):
+        from host.server import SETTINGS
+
+        self.app[SETTINGS]["allow_hosts"] = ["mypc.tail1234.ts.net"]
+        status, data = await self.post(
+            "/api/pick-folder",
+            dict(initial=""),
+            headers={"Host": "mypc.tail1234.ts.net", "Origin": "https://mypc.tail1234.ts.net"},
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("error", data)
+
     async def test_second_start_finds_the_running_host(self):
         from host import server
 
@@ -320,6 +430,77 @@ class LauncherTest(unittest.TestCase):
             self.assertEqual(launch.argv[launch.argv.index("--session-id") + 1], launch.conversation)
             config = json.loads(Path(launch.argv[launch.argv.index("--mcp-config") + 1]).read_text())
             self.assertEqual(config["mcpServers"]["orrery-hub"]["args"][-2:], ["--agent", "alice"])
+
+
+class RemoteAccessTest(unittest.TestCase):
+    def test_expand_allowed_host_variants(self):
+        from host.server import _expand_allowed_host
+
+        hosts, origins = _expand_allowed_host("https://MyPC.tail1234.ts.net./", 8791)
+        self.assertEqual(hosts, {"mypc.tail1234.ts.net", "mypc.tail1234.ts.net:443", "mypc.tail1234.ts.net:8791"})
+        self.assertIn("https://mypc.tail1234.ts.net", origins)
+        self.assertIn("http://mypc.tail1234.ts.net:8791", origins)
+
+        hosts, origins = _expand_allowed_host("100.64.1.2:8791", 8791)
+        self.assertEqual(hosts, {"100.64.1.2:8791"})
+        self.assertEqual(origins, {"http://100.64.1.2:8791", "https://100.64.1.2:8791"})
+
+        self.assertEqual(_expand_allowed_host("   ", 8791), (set(), set()))
+
+    def test_tailscale_info_parses_self_node(self):
+        import types
+        from host.server import tailscale_info
+
+        payload = json.dumps({
+            "Self": {
+                "DNSName": "win-pc.tailabcd.ts.net.",
+                "TailscaleIPs": ["fd7a:115c:a1e0::1", "100.64.20.30"],
+            }
+        })
+        dns, ip = tailscale_info(lambda: types.SimpleNamespace(returncode=0, stdout=payload, stderr=""))
+        self.assertEqual((dns, ip), ("win-pc.tailabcd.ts.net", "100.64.20.30"))
+
+        with self.assertRaises(RuntimeError):
+            tailscale_info(lambda: types.SimpleNamespace(returncode=1, stdout="", stderr="not logged in"))
+        with self.assertRaises(RuntimeError):
+            tailscale_info(lambda: types.SimpleNamespace(returncode=0, stdout='{"Self": {}}', stderr=""))
+
+    def test_plan_network_keeps_loopback_and_rejects_wildcard(self):
+        from host.server import plan_network
+
+        plan = plan_network(
+            "192.168.1.5", [], tailscale=True,
+            tailscale_fn=lambda: ("win-pc.tailabcd.ts.net", "100.64.20.30"),
+        )
+        self.assertEqual(plan.binds, ["127.0.0.1", "192.168.1.5", "100.64.20.30"])
+        self.assertEqual(plan.allow_hosts, ["192.168.1.5", "win-pc.tailabcd.ts.net", "100.64.20.30"])
+        self.assertTrue(plan.remote_enabled)
+        self.assertIsNone(plan.warning)
+
+        for bad in ("0.0.0.0", "::", "[::]"):
+            with self.assertRaises(ValueError):
+                plan_network(bad, [], tailscale=False)
+
+        def fail():
+            raise RuntimeError("not logged in")
+
+        fallback = plan_network("127.0.0.1", [], tailscale=True, tailscale_fn=fail)
+        self.assertEqual(fallback.binds, ["127.0.0.1"])
+        self.assertEqual(fallback.allow_hosts, [])
+        self.assertFalse(fallback.remote_enabled)
+        self.assertIsNotNone(fallback.warning)
+
+    def test_load_or_create_token_persists_and_rotates(self):
+        from host.server import load_or_create_token
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "remote_token"
+            t1 = load_or_create_token(path=path)
+            self.assertTrue(path.is_file())
+            self.assertEqual(load_or_create_token(path=path), t1)
+            t2 = load_or_create_token(rotate=True, path=path)
+            self.assertNotEqual(t1, t2)
+            self.assertEqual(load_or_create_token(path=path), t2)
 
 
 if __name__ == "__main__":

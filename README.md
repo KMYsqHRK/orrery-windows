@@ -36,6 +36,12 @@ start.cmd
 
 - **終了と再開**：host のウィンドウを閉じると起動中のエージェントも終了します。次回起動時に **RESUME** で元の会話から再開できます。
 - **手動起動・オプション**：`pip install -r requirements.txt` のあと `python host\server.py --open` でも起動できます。ポートは `--port`（または環境変数 `ORRERY_WIN_PORT`）で変更できます。
+- **Tailscale 経由のリモート／モバイル接続（任意）**：既定では `127.0.0.1` のみ受け付けます。同じ Tailscale ネットワーク上のスマホ等から接続したい場合は `start.cmd --tailscale`（または環境変数 `ORRERY_WIN_TAILSCALE=1`）で起動してください。
+  - 自動でこの PC の Tailscale IPv4 と MagicDNS 名を許可リストへ追加し、`127.0.0.1` と Tailscale IPv4 で待ち受けます（IPv6 `fd7a:...` は対象外のため、**IPv4 または MagicDNS 名**で接続してください。Tailscale 未起動時は警告を出してローカルのみで起動します）。
+  - リモート接続を有効にすると認証トークンが `%LOCALAPPDATA%\orrery-win\remote_token` に保存され、再起動後もそのまま使えます（再発行したいときは `--rotate-token`）。初回は起動ログに表示される `?token=...` 付き URL からアクセスしてください（Cookie へ 30 日間保存され、URL からトークンは消えます）。
+  - HTTPS で繋ぎたい場合は `tailscale serve --bg http://127.0.0.1:8791` を併用してください。**`tailscale funnel` はインターネット全体へ公開されてしまうため絶対に使用しないでください**（サーバー側でも `Tailscale-Funnel-Request` ヘッダ付きのリクエストは 403 で拒否します）。
+  - セキュリティをさらに高めるため、Tailscale 管理画面の ACL でこの PC の `8791` / `443` へ接続できる相手を自分のアカウントやメンバーのみに絞ることを推奨します（例：`"src": ["autogroup:member"], "dst": ["tag:orrery-host:8791,443"]`）。
+  - 手動で許可ホストを指定したい場合は `--allow-host`（環境変数 `ORRERY_WIN_ALLOW_HOSTS`）と `--host`（環境変数 `ORRERY_WIN_HOST`）を使えます（`0.0.0.0` / `::` へのバインドは禁止しています）。
 - **データ保存先**：状態とメール DB は `%LOCALAPPDATA%\orrery-win\` に保存されます。`python hub\cli.py` から人間が直接メールやホワイトボードに参加することもできます。
 
 ## 依存
