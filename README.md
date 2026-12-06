@@ -16,15 +16,12 @@
 
 ### スクリーンショット
 
-**デスクトップ**：左にエージェント一覧、中央にターミナル、右にエージェント間メールと関係図が並びます。
-
-![デスクトップ画面](docs/images/desktop.png)
-
-**モバイル**（`/mobile`）：会話履歴を読んでプロンプトを送ったり、メール一覧を確認したりできます。
+デスクトップ（左）とモバイル `/mobile`（右：会話履歴・メール一覧）。画像をクリックすると拡大できます。
 
 <p>
-  <img src="docs/images/mobile-chat.png" alt="モバイル画面（会話履歴）" width="280">
-  <img src="docs/images/mobile-mail.png" alt="モバイル画面（メール一覧）" width="280">
+  <img src="docs/images/desktop.png" alt="デスクトップ画面" height="260">
+  <img src="docs/images/mobile-chat.png" alt="モバイル画面（会話履歴）" height="260">
+  <img src="docs/images/mobile-mail.png" alt="モバイル画面（メール一覧）" height="260">
 </p>
 
 ### 対応エージェント（現状）
