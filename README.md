@@ -16,8 +16,6 @@
 
 ### スクリーンショット
 
-デスクトップ（左）とモバイル `/mobile`（右：会話履歴・メール一覧）。画像をクリックすると拡大できます。
-
 <p>
   <img src="docs/images/desktop.png" alt="デスクトップ画面" height="260">
   <img src="docs/images/mobile-chat.png" alt="モバイル画面（会話履歴）" height="260">
