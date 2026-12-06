@@ -18,6 +18,15 @@ class PortraitTest(unittest.TestCase):
         for name in ("Curie", "curie", "CURIE"):
             self.assertEqual(portraits.portrait_stem(name), "Curie")
 
+    def test_numbered_namesake_wears_their_own_portrait(self):
+        # random_name gives Curie2, Curie3, ... once Curie is taken.
+        for name in ("Curie2", "curie12", "Ramanujan2", "Mendeleev2"):
+            self.assertEqual(portraits.portrait_stem(name).lower(), name.lower().rstrip("0123456789"))
+        # A number alone, or a non-scientist with a number, still goes by hash.
+        names = portraits.stems()
+        for name in ("2", "tech2"):
+            self.assertEqual(portraits.portrait_stem(name), names[portraits.hash_index(name, len(names))])
+
     def test_other_names_keep_the_hash_the_page_used(self):
         # Values from the former portraitFor() in web/app.js, run in node:
         # agents created before this change keep the face they had.
