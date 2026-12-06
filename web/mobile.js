@@ -99,10 +99,10 @@ function renderSummary() {
     unread += a.unread || 0;
   }
   const box = $('m-summary');
-  box.replaceChildren(
+  box.replaceChildren(...[
     el('span', {textContent: `${busy} run · ${idle} wait`}),
     attn ? el('span', {style: 'color:var(--amber);font-weight:600', textContent: `· ${attn} 要確認`}) : null,
-  );
+  ].filter(Boolean));
   const badgeAgents = $('m-badge-agents');
   badgeAgents.hidden = attn === 0;
   badgeAgents.textContent = String(attn);

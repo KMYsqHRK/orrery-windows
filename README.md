@@ -14,6 +14,12 @@
 - **自動起床**：未読メールが届くと、待機中の宛先エージェントに通知を送って自動で対応を促します。
 - **可視化**：ORRERY 本家の関係図と Planetarium を組み込み、エージェントの状態・確認待ち・メールの流れを一覧できます。
 
+<p>
+  <img src="docs/images/desktop.png" alt="デスクトップ画面" height="260">
+  <img src="docs/images/mobile-chat.png" alt="モバイル画面（会話履歴）" height="260">
+  <img src="docs/images/mobile-mail.png" alt="モバイル画面（メール一覧）" height="260">
+</p>
+
 ### 対応エージェント（現状）
 
 - **Claude Code**（`claude`）
@@ -21,7 +27,7 @@
 
 ## 使い方
 
-リポジトリを取得して [start.cmd](start.cmd) を実行します（GitHub の ZIP ダウンロードでも動きます）。
+リポジトリを取得して [start.cmd](start.cmd) を実行します。
 
 ```bat
 git clone https://github.com/KMYsqHRK/orrery-windows.git
