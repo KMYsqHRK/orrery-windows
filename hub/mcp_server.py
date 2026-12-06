@@ -23,7 +23,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from hub.db import Hub, HubError, IMPORTANCE  # noqa: E402
 
-SERVER = dict(name="orrery-hub", version="0.1.0")
+_VERSION_FILE = Path(__file__).resolve().parent.parent / "VERSION"
+VERSION = _VERSION_FILE.read_text(encoding="utf-8").strip()
+SERVER = dict(name="orrery-hub", version=VERSION)
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 INSTRUCTIONS = (
