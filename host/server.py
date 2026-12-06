@@ -39,7 +39,7 @@ WINDOWS = Path(__file__).resolve().parent.parent
 REPO = WINDOWS / "third_party" / "orrery"
 sys.path.insert(0, str(WINDOWS))
 from hub.db import HubError  # noqa: E402
-from host import conversations, folders, portraits, programs  # noqa: E402
+from host import __version__, conversations, folders, portraits, programs  # noqa: E402
 from host.dispatcher import Dispatcher  # noqa: E402
 from host.sessions import Manager  # noqa: E402
 
@@ -307,6 +307,7 @@ async def state(request):
     app = request.app
     agents = [dict(a, portrait=portraits.portrait_stem(a["name"])) for a in app[MANAGER].snapshot()]
     return web.json_response(dict(
+        version=__version__,
         agents=agents,
         agy_hub=app[SETTINGS].get("agy_hub"),
         programs={p: programs.find_executable(p) is not None for p in programs.PROGRAMS},

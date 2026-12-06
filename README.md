@@ -1,6 +1,7 @@
 # ORRERY for Windows
 
 [![Tests](https://github.com/KMYsqHRK/orrery-windows/actions/workflows/test.yml/badge.svg)](https://github.com/KMYsqHRK/orrery-windows/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/KMYsqHRK/orrery-windows)](https://github.com/KMYsqHRK/orrery-windows/releases/latest)
 
 [ORRERY](https://github.com/gyroid-eth/orrery) を WSL なしの Windows ネイティブで動かすための独立実装です。
 
@@ -55,7 +56,7 @@ start.cmd
 
 不具合報告・機能要望・PR を歓迎します。新しいエージェント CLI への対応や、Windows 固有の改善もぜひ Issue / PR でお寄せください（このリポジトリは本家 ORRERY とは独立した実装のため、Windows 版に関するものは本リポジトリへお願いします）。
 
-変更時はテストが通ることを確認してください。
+変更時は [VERSION](VERSION) のセマンティックバージョン（`MAJOR.MINOR.PATCH`）をベースブランチより上げ、テストが通ることを確認してください（PR の CI でバージョン更新をチェックします）。
 
 ```bat
 python -m pytest tests -q
