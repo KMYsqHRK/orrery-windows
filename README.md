@@ -1,6 +1,7 @@
 # ORRERY for Windows
 
 [![Tests](https://github.com/KMYsqHRK/orrery-windows/actions/workflows/test.yml/badge.svg)](https://github.com/KMYsqHRK/orrery-windows/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/KMYsqHRK/orrery-windows)](https://github.com/KMYsqHRK/orrery-windows/releases/latest)
 
 [ORRERY](https://github.com/gyroid-eth/orrery) を WSL なしの Windows ネイティブで動かすための独立実装です。
 
