@@ -498,6 +498,7 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(resp.status, 200)
             body = await resp.json()
             self.assertEqual(body["extra_args"], ["--model", "claude-opus"])
+            self.assertTrue(body["restart_required"])
 
         async with self.http.patch(
             self.base + "/api/agents/tuned",
@@ -674,6 +675,14 @@ class RemoteAccessTest(unittest.TestCase):
             self.assertEqual(session.proc.written, [])
             session.viewer_input(viewer, "hello\x1b[?2027;0$y")
             self.assertEqual(session.proc.written, ["hello"])
+
+            claude = Session("claude1", loop, "claude")
+            claude.status = "running"
+            claude.proc = FakeProc()
+            claude.owner = viewer
+            claude.viewer_input(viewer, "\x1b[?2027;0$y")
+            claude.viewer_input(viewer, "\x1b[?1u")
+            self.assertEqual(claude.proc.written, ["\x1b[?2027;0$y", "\x1b[?1u"])
         finally:
             loop.close()
 
@@ -713,11 +722,17 @@ class RemoteAccessTest(unittest.TestCase):
             old_delay = sess_mod.ENTER_DELAY
             sess_mod.ENTER_DELAY = 0.01
             try:
-                await session.submit(object(), "hi")
+                await asyncio.gather(
+                    session.submit(object(), "first"),
+                    session.submit(object(), "second"),
+                )
             finally:
                 sess_mod.ENTER_DELAY = old_delay
             self.assertFalse(session.injecting)
-            self.assertEqual(proc.states, [("hi", True), ("\r", True)])
+            self.assertEqual(
+                proc.states,
+                [("first", True), ("\r", True), ("second", True), ("\r", True)],
+            )
 
         asyncio.run(run())
 

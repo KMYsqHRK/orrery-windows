@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 import threading
 import time
 from collections import deque
@@ -130,6 +131,7 @@ class Session:
         self.idle_since: float | None = None
         self.hold_until = 0.0  # After an injected notice: busy until the CLI redraws.
         self.injecting = False
+        self.inject_lock = asyncio.Lock()
         # The viewer that last typed or resized. Only it may send the
         # terminal's automatic answers, so two open tabs never answer twice.
         self.owner = None
@@ -217,9 +219,10 @@ class Session:
 
     def viewer_input(self, viewer, data: str) -> None:
         """Input from a browser view: typing from anyone, answers from the owner only."""
-        data = LATE_REPLIES.sub("", data)
-        if not data:
-            return
+        if self.program == "agy":
+            data = LATE_REPLIES.sub("", data)
+            if not data:
+                return
         if typed(data):
             self.owner = viewer
         elif viewer is not self.owner:
@@ -256,14 +259,17 @@ class Session:
         text = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
         if not text or self.status != "running":
             return
-        self.owner = viewer
-        self.injecting = True
-        try:
-            self.write(self.pasted(text), user=False)
-            await asyncio.sleep(ENTER_DELAY)
-            self.write("\r", user=False)
-        finally:
-            self.injecting = False
+        async with self.inject_lock:
+            if self.status != "running":
+                return
+            self.owner = viewer
+            self.injecting = True
+            try:
+                self.write(self.pasted(text), user=False)
+                await asyncio.sleep(ENTER_DELAY)
+                self.write("\r", user=False)
+            finally:
+                self.injecting = False
 
     def resize(self, rows: int, cols: int) -> None:
         rows, cols = max(5, min(int(rows), 500)), max(20, min(int(cols), 1000))
@@ -506,6 +512,9 @@ class Manager:
                 continue
             candidates.sort(key=lambda item: item[0])
             if len(candidates) > 1 and (candidates[1][0] - candidates[0][0]) < AMBIGUOUS_ENTER:
+                names = ", ".join(a.name for _, a in candidates[:2])
+                print(f"conversation tracker: skipped ambiguous {cid} ({names})",
+                      file=sys.stderr, flush=True)
                 continue  # Too close to call between two agents in the same folder.
             chosen = candidates[0][1]
             self.loop.call_soon_threadsafe(self.conversation_seen, chosen.name, cid)

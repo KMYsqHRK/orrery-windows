@@ -345,17 +345,21 @@ async def create_agent(request):
 
 
 async def update_agent(request):
+    """Update an agent's per-agent extra_args (takes effect on the next start)."""
     data = await body(request)
     if "extra_args" not in data:
         return error("extra_args is required")
+    manager = request.app[MANAGER]
     try:
-        agent = request.app[MANAGER].update_extra_args(
-            request.match_info["name"], data.get("extra_args"))
+        agent = manager.update_extra_args(request.match_info["name"], data.get("extra_args"))
     except KeyError:
         return error("no such agent", 404)
     except HubError as exc:
         return error(str(exc))
-    return web.json_response(dict(ok=True, name=agent.name, extra_args=agent.extra_args))
+    session = manager.sessions.get(agent.name.lower())
+    running = session is not None and session.status == "running"
+    return web.json_response(dict(ok=True, name=agent.name, extra_args=agent.extra_args,
+                                  restart_required=running))
 
 
 async def pick_folder(request):

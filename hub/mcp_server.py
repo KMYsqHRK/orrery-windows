@@ -334,7 +334,16 @@ def main(argv=None) -> None:
         enabled = name is not None
     else:
         env_name = (os.environ.get("ORRERY_AGENT") or "").strip()
-        enabled = authorize_env_agent(env_name)
+        if env_name:
+            expected = recorded_agent_pid(env_name)
+            ancestor = nearest_cli_ancestor()
+            enabled = expected is not None and ancestor == expected
+            if not enabled:
+                print(f"orrery-hub: disabled for ORRERY_AGENT={env_name!r} "
+                      f"(expected_pid={expected}, ancestor_pid={ancestor})",
+                      file=sys.stderr, flush=True)
+        else:
+            enabled = False
         name = env_name if enabled else None
     hub = Hub(args.db)
     try:

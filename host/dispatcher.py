@@ -146,11 +146,19 @@ class Dispatcher:
         return woken
 
     async def type_notice(self, session, rows: list[dict]) -> None:
+        lock = getattr(session, "inject_lock", None)
         try:
-            session.write(session.pasted(notice(rows)), user=False)
-            await asyncio.sleep(self.enter_delay)
-            session.write("\r", user=False)
-            for row in rows:
-                self.manager.hub.mark_notified(row["message_id"], row["recipient"])
+            if lock is not None:
+                await lock.acquire()
+            try:
+                session.injecting = True
+                session.write(session.pasted(notice(rows)), user=False)
+                await asyncio.sleep(self.enter_delay)
+                session.write("\r", user=False)
+                for row in rows:
+                    self.manager.hub.mark_notified(row["message_id"], row["recipient"])
+            finally:
+                if lock is not None:
+                    lock.release()
         finally:
             session.injecting = False
