@@ -478,6 +478,39 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         async with self.http.get(self.base + "/api/state") as response:
             self.assertEqual((await response.json())["agents"], [])
 
+    async def test_extra_args_create_update_and_launch(self):
+        status, created = await self.post(
+            "/api/agents",
+            dict(name="tuned", program="agy", cwd=self.tmp.name, start=True,
+                 extra_args=["--model", "gemini-2.5-pro"]),
+        )
+        self.assertEqual(status, 200, created)
+        self.assertEqual(self.launches[-1][2].get("extra_args"), ["--model", "gemini-2.5-pro"])
+
+        pid_path = Path(self.tmp.name) / "agents" / "tuned" / "pid"
+        self.assertTrue(pid_path.is_file())
+        self.assertGreater(int(pid_path.read_text(encoding="utf-8").strip()), 0)
+
+        async with self.http.patch(
+            self.base + "/api/agents/tuned",
+            json=dict(extra_args=["--model", "claude-opus"]),
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+            body = await resp.json()
+            self.assertEqual(body["extra_args"], ["--model", "claude-opus"])
+
+        async with self.http.patch(
+            self.base + "/api/agents/tuned",
+            json=dict(extra_args="not-a-list"),
+        ) as resp:
+            self.assertEqual(resp.status, 400)
+
+        await self.post("/api/agents/tuned/stop")
+        await asyncio.sleep(0.2)
+        status, _ = await self.post("/api/agents/tuned/start")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.launches[-1][2].get("extra_args"), ["--model", "claude-opus"])
+
     async def read_until(self, ws, needle, timeout=15):
         seen = ""
         deadline = asyncio.get_running_loop().time() + timeout
@@ -616,6 +649,77 @@ class RemoteAccessTest(unittest.TestCase):
         from host.sessions import for_viewer
 
         self.assertEqual(for_viewer("a\x1b[2J\x1b[3J\x1b[Hb\x1b[3Jc"), "a\x1b[2J\x1b[Hbc")
+
+    def test_late_terminal_replies_and_queries(self):
+        from host.sessions import Session, without_queries
+
+        self.assertEqual(without_queries("hi\x1b[?2027$p\x1b[?u!"), "hi!")
+
+        class FakeProc:
+            def __init__(self):
+                self.written = []
+
+            def write(self, data):
+                self.written.append(data)
+
+        loop = asyncio.new_event_loop()
+        try:
+            session = Session("agy1", loop, "agy")
+            session.status = "running"
+            session.proc = FakeProc()
+            viewer = object()
+            session.owner = viewer
+            session.viewer_input(viewer, "\x1b[?2027;0$y")
+            session.viewer_input(viewer, "\x1b[?1u")
+            self.assertEqual(session.proc.written, [])
+            session.viewer_input(viewer, "hello\x1b[?2027;0$y")
+            self.assertEqual(session.proc.written, ["hello"])
+        finally:
+            loop.close()
+
+    def test_write_ignores_closed_pty_eof(self):
+        from host.sessions import Session
+
+        class DeadProc:
+            def write(self, data):
+                raise EOFError("Pty is closed")
+
+        loop = asyncio.new_event_loop()
+        try:
+            session = Session("dead", loop, "agy")
+            session.status = "running"
+            session.proc = DeadProc()
+            session.write("hello\r")  # Must not raise.
+        finally:
+            loop.close()
+
+    def test_submit_sets_injecting_while_sending(self):
+        from host import sessions as sess_mod
+
+        class FakeProc:
+            def __init__(self, session):
+                self.session = session
+                self.states = []
+
+            def write(self, data):
+                self.states.append((data, self.session.injecting))
+
+        async def run():
+            loop = asyncio.get_running_loop()
+            session = sess_mod.Session("s1", loop, "agy")
+            session.status = "running"
+            proc = FakeProc(session)
+            session.proc = proc
+            old_delay = sess_mod.ENTER_DELAY
+            sess_mod.ENTER_DELAY = 0.01
+            try:
+                await session.submit(object(), "hi")
+            finally:
+                sess_mod.ENTER_DELAY = old_delay
+            self.assertFalse(session.injecting)
+            self.assertEqual(proc.states, [("hi", True), ("\r", True)])
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

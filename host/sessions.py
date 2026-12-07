@@ -43,13 +43,21 @@ def typed(data: str) -> bool:
 # every redraw. A late viewer replaying old output must not answer old
 # queries: the stale answers would reach the live program as input and it
 # would draw at the wrong place.
-QUERIES = re.compile(r"\x1b\[[?>=]?\d*[nc]|\x1b\[\??u|\x1b\[1[48]t"
+QUERIES = re.compile(r"\x1b\[[?>=]?\d*[nc]|\x1b\[\??u|\x1b\[\??\d*\$p|\x1b\[1[48]t"
                      r"|\x1b\][0-9]+;\?(?:\x07|\x1b\\)", re.DOTALL)
+# Terminal query replies that xterm.js may emit late (e.g. from a background
+# tab) after agy has stopped expecting them, causing literal bytes like
+# "2027;0$y" or "1u" to land in agy's prompt.
+LATE_REPLIES = re.compile(r"\x1b\[\?[0-9;]*\$y|\x1b\[\?[0-9;]*u")
 # ConPTY / Claude Code TUI redraws frequently emit ESC[3J (Erase Scrollback),
 # wiping xterm.js's scrollback buffer so the user cannot scroll up.
 CLEAR_SCROLLBACK = re.compile(r"\x1b\[3J")
 HOOK_GRACE = 15.0  # Claude without any hook by then: fall back to the screen.
 STUCK_BUSY = 30.0  # Claude busy by hook but quiet at its prompt this long: idle.
+# When two agy agents in the same folder have Enters within this many seconds
+# of each other for the same new conversation file, treat the match as ambiguous
+# rather than guessing.
+AMBIGUOUS_ENTER = 1.0
 
 
 def without_queries(data: str) -> str:
@@ -60,12 +68,46 @@ def for_viewer(data: str) -> str:
     return CLEAR_SCROLLBACK.sub("", data)
 
 
+def check_extra_args(raw: object) -> list[str] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not all(isinstance(x, str) and x for x in raw):
+        raise HubError("extra_args must be a list of non-empty strings")
+    return list(raw) if raw else None
+
+
+def _write_agent_pid(name: str, pid: int | None) -> None:
+    if not isinstance(pid, int) or pid <= 0:
+        return
+    path = programs.agent_pid_path(name)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(f"{pid}\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _clear_agent_pid(name: str, expected_pid: int | None = None) -> None:
+    path = programs.agent_pid_path(name)
+    try:
+        if expected_pid is not None:
+            current = path.read_text(encoding="utf-8").strip()
+            if current != str(expected_pid):
+                return
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 @dataclass
 class Agent:
     name: str
     program: str
     cwd: str
     conversation: str | None = None  # Its own conversation, which RESUME reopens.
+    extra_args: list[str] | None = None  # Per-agent CLI arguments (e.g. --model).
 
 
 class Session:
@@ -107,6 +149,7 @@ class Session:
 
         self.rows, self.cols = rows, cols
         self.proc = PtyProcess.spawn(launch.argv, cwd=cwd, env=launch.env, dimensions=(rows, cols))
+        _write_agent_pid(self.name, getattr(self.proc, "pid", None))
         self.status, self.exit_code, self.started_ts = "running", None, time.time()
         self.chunks, self.chars = [], 0
         self.screen = pyte.Screen(cols, rows)
@@ -144,6 +187,7 @@ class Session:
     def _exited(self, proc) -> None:
         if proc is not self.proc:
             return
+        _clear_agent_pid(self.name, getattr(proc, "pid", None))
         try:
             proc.isalive()
             self.exit_code = proc.exitstatus
@@ -166,10 +210,16 @@ class Session:
                 self.last_input = time.time()
             if "\r" in data:
                 self.enters.append(time.time())
-            self.proc.write(data)
+            try:
+                self.proc.write(data)
+            except (EOFError, OSError):
+                pass
 
     def viewer_input(self, viewer, data: str) -> None:
         """Input from a browser view: typing from anyone, answers from the owner only."""
+        data = LATE_REPLIES.sub("", data)
+        if not data:
+            return
         if typed(data):
             self.owner = viewer
         elif viewer is not self.owner:
@@ -207,9 +257,13 @@ class Session:
         if not text or self.status != "running":
             return
         self.owner = viewer
-        self.write(self.pasted(text), user=False)
-        await asyncio.sleep(ENTER_DELAY)
-        self.write("\r", user=False)
+        self.injecting = True
+        try:
+            self.write(self.pasted(text), user=False)
+            await asyncio.sleep(ENTER_DELAY)
+            self.write("\r", user=False)
+        finally:
+            self.injecting = False
 
     def resize(self, rows: int, cols: int) -> None:
         rows, cols = max(5, min(int(rows), 500)), max(20, min(int(cols), 1000))
@@ -306,6 +360,10 @@ class Manager:
                 continue
             if conversations.valid(row.get("conversation")):
                 agent.conversation = row["conversation"].lower()
+            try:
+                agent.extra_args = check_extra_args(row.get("extra_args"))
+            except HubError:
+                agent.extra_args = None
             if agent.program in programs.PROGRAMS:
                 self.agents[agent.name.lower()] = agent
 
@@ -323,7 +381,8 @@ class Manager:
         return agent
 
     def create(self, name: str, program: str, cwd: str, *, start: bool = False,
-               resume: bool = False, rows: int = 30, cols: int = 120) -> Agent:
+               resume: bool = False, rows: int = 30, cols: int = 120,
+               extra_args: list[str] | None = None) -> Agent:
         """Add an agent to the roster; with ``start``, only once its terminal is up.
 
         A start that fails (the CLI is not installed, the process cannot be
@@ -335,10 +394,11 @@ class Manager:
             raise HubError(f"program must be one of {', '.join(programs.PROGRAMS)}")
         if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise HubError("folder must be an existing absolute path")
+        cleaned_args = check_extra_args(extra_args)
         key = name.lower()
         if key in self.agents:
             raise HubError(f"an agent named {name} already exists")
-        agent = Agent(name, program, os.path.normpath(cwd))
+        agent = Agent(name, program, os.path.normpath(cwd), extra_args=cleaned_args)
         self.agents[key] = agent  # start() finds the agent here.
         try:
             if start:
@@ -352,9 +412,16 @@ class Manager:
         self.save()
         return agent
 
+    def update_extra_args(self, name: str, extra_args: list[str] | None) -> Agent:
+        agent = self.get(name)
+        agent.extra_args = check_extra_args(extra_args)
+        self.save()
+        return agent
+
     def remove(self, name: str) -> None:
         agent = self.get(name)
         self.stop(agent.name)
+        _clear_agent_pid(agent.name)
         self.sessions.pop(agent.name.lower(), None)
         del self.agents[agent.name.lower()]
         self.save()
@@ -375,7 +442,8 @@ class Manager:
             return session
         launch = self.builder(agent.program, agent.name, resume=resume,
                               conversation=agent.conversation, hub_db=self.hub_db,
-                              host_url=self.host_url, host_token=self.host_token)
+                              host_url=self.host_url, host_token=self.host_token,
+                              extra_args=agent.extra_args)
         session.start(launch, agent.cwd, rows, cols)
         # Only a terminal that is up joins the hub (its MCP server, started by
         # the CLI, registers too, but takes longer).
@@ -397,10 +465,11 @@ class Manager:
     def track_agy(self) -> None:
         """Give each running Antigravity agent the conversation it just began.
 
-        Blocking (file and SQLite reads): run it in an executor. A file is
-        taken only if it is newer than the agent's current conversation,
-        appeared within AFTER_ENTER seconds of an Enter typed into that
-        agent, is in the agent's folder, and is nobody else's.
+        Blocking (file and SQLite reads): run it in an executor. Each unclaimed
+        conversation file is matched to the running agent in the same folder
+        whose Enter is closest to the file's creation time (within AFTER_ENTER).
+        If two agents have Enters within AMBIGUOUS_ENTER of each other for the
+        same file, the file is left unassigned rather than guessing.
         """
         running = [(self.agents[key], s) for key, s in self.sessions.items()
                    if key in self.agents and s.program == "agy" and s.status == "running"]
@@ -409,17 +478,39 @@ class Manager:
         found = conversations.new_agy_conversations(min(s.started_ts or 0 for _, s in running) - 1)
         claimed = {a.conversation for a in self.agents.values() if a.conversation}
         times = {cid: when for cid, when, _ in found}
-        for agent, session in running:
-            current = times.get(agent.conversation or "", 0.0)
-            for cid, when, path in reversed(found):  # Newest first.
-                if cid in claimed or when <= current or when < (session.started_ts or 0) - 1:
+        current_times = {agent.name.lower(): times.get(agent.conversation or "", 0.0)
+                         for agent, _ in running}
+        workspace_cache: dict[tuple[Path, str], bool | None] = {}
+
+        def workspace_matches(path: Path, cwd: str) -> bool:
+            cache_key = (path, os.path.normcase(cwd))
+            if cache_key not in workspace_cache:
+                workspace_cache[cache_key] = conversations.agy_workspace_is(path, cwd)
+            return bool(workspace_cache[cache_key])
+
+        for cid, when, path in found:  # Oldest first so each file pairs with its own Enter.
+            if cid in claimed:
+                continue
+            candidates: list[tuple[float, Agent]] = []
+            for agent, session in running:
+                key = agent.name.lower()
+                if when <= current_times[key] or when < (session.started_ts or 0) - 1:
                     continue
-                if not any(-2 <= when - enter <= conversations.AFTER_ENTER for enter in session.enters):
+                deltas = [abs(when - enter) for enter in session.enters
+                          if -2 <= when - enter <= conversations.AFTER_ENTER]
+                if not deltas:
                     continue
-                if conversations.agy_workspace_is(path, agent.cwd):
-                    self.loop.call_soon_threadsafe(self.conversation_seen, agent.name, cid)
-                    claimed.add(cid)
-                    break
+                if workspace_matches(path, agent.cwd):
+                    candidates.append((min(deltas), agent))
+            if not candidates:
+                continue
+            candidates.sort(key=lambda item: item[0])
+            if len(candidates) > 1 and (candidates[1][0] - candidates[0][0]) < AMBIGUOUS_ENTER:
+                continue  # Too close to call between two agents in the same folder.
+            chosen = candidates[0][1]
+            self.loop.call_soon_threadsafe(self.conversation_seen, chosen.name, cid)
+            claimed.add(cid)
+            current_times[chosen.name.lower()] = when
 
     def stop(self, name: str) -> None:
         session = self.sessions.get(self.get(name).name.lower())

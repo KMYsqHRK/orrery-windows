@@ -335,12 +335,27 @@ async def create_agent(request):
         # terminal is up; a failed start leaves nothing behind.
         agent = manager.create(name, str(data.get("program", "")), str(data.get("cwd", "")),
                                start=bool(data.get("start", True)), resume=bool(data.get("resume")),
-                               rows=int(data.get("rows") or 30), cols=int(data.get("cols") or 120))
+                               rows=int(data.get("rows") or 30), cols=int(data.get("cols") or 120),
+                               extra_args=data.get("extra_args"))
     except (HubError, FileNotFoundError, ValueError) as exc:
         return error(str(exc))
     except OSError as exc:
         return error(f"could not start: {exc}", 500)
     return web.json_response(dict(ok=True, name=agent.name))
+
+
+async def update_agent(request):
+    data = await body(request)
+    if "extra_args" not in data:
+        return error("extra_args is required")
+    try:
+        agent = request.app[MANAGER].update_extra_args(
+            request.match_info["name"], data.get("extra_args"))
+    except KeyError:
+        return error("no such agent", 404)
+    except HubError as exc:
+        return error(str(exc))
+    return web.json_response(dict(ok=True, name=agent.name, extra_args=agent.extra_args))
 
 
 async def pick_folder(request):
@@ -658,6 +673,7 @@ def make_app(port: int, hub_db: str | None = None, *, builder=None,
     app.router.add_get("/favicon.svg", favicon)
     app.router.add_get("/api/state", state)
     app.router.add_post("/api/agents", create_agent)
+    app.router.add_patch("/api/agents/{name}", update_agent)
     app.router.add_post("/api/pick-folder", pick_folder)
     app.router.add_post("/api/agents/{name}/start", start_agent)
     app.router.add_post("/api/agents/{name}/stop", stop_agent)

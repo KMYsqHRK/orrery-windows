@@ -195,10 +195,59 @@ class McpServerTest(unittest.TestCase):
         text, failed = self.tool(alice, "list_agents")  # Still serving.
         self.assertFalse(failed)
 
-    def test_fallback_name_from_cwd_and_client(self):
+    def test_foreign_session_without_agent_has_no_tools_and_never_registers(self):
         proc = self.start()
-        info = self.init(proc, client="claude-code")
-        self.assertRegex(info["instructions"], r"You are '[A-Za-z][\w.-]*-claude'")
+        info = self.init(proc, client="antigravity")
+        self.assertEqual(info["instructions"], "")
+        self.assertEqual(self.rpc(proc, "tools/list")["result"]["tools"], [])
+        text, failed = self.tool(proc, "list_agents")
+        self.assertTrue(failed)
+        self.assertIn("disabled", text)
+        hub = Hub(self.db)
+        try:
+            self.assertEqual(hub.agents(), [])
+        finally:
+            hub.close()
+
+    def test_env_agent_without_matching_host_pid_is_disabled(self):
+        env = {k: v for k, v in os.environ.items() if k != "ORRERY_AGENT"}
+        env["ORRERY_AGENT"] = "bob"
+        env["ORRERY_WIN_STATE"] = self.tmp.name
+        proc = self.start(env=env)
+        self.init(proc, client="antigravity")
+        self.assertEqual(self.rpc(proc, "tools/list")["result"]["tools"], [])
+        hub = Hub(self.db)
+        try:
+            self.assertEqual(hub.agents(), [])
+        finally:
+            hub.close()
+
+    def test_nearest_cli_ancestor_and_authorization(self):
+        from hub import mcp_server
+
+        # agy.exe (100) -> language_server.exe (200) -> python.exe (300)
+        table = {
+            10: (1, "explorer.exe"),
+            100: (10, "agy.exe"),
+            200: (100, "language_server_windows_x64.exe"),
+            300: (200, "python.exe"),
+            400: (10, "agy.exe"),
+            500: (400, "python.exe"),
+        }
+        self.assertEqual(mcp_server.nearest_cli_ancestor(300, table), 100)
+        self.assertEqual(mcp_server.nearest_cli_ancestor(500, table), 400)
+        self.assertIsNone(mcp_server.nearest_cli_ancestor(10, table))
+        # Cycle safety.
+        self.assertIsNone(mcp_server.nearest_cli_ancestor(2, {1: (2, "a.exe"), 2: (1, "b.exe")}))
+
+        self.assertTrue(mcp_server.authorize_env_agent(
+            "bob", pid_lookup=lambda n: 100 if n == "bob" else None, ancestor_lookup=lambda: 100))
+        self.assertFalse(mcp_server.authorize_env_agent(
+            "bob", pid_lookup=lambda n: 100, ancestor_lookup=lambda: 400))
+        self.assertFalse(mcp_server.authorize_env_agent(
+            "bob", pid_lookup=lambda n: None, ancestor_lookup=lambda: 100))
+        self.assertFalse(mcp_server.authorize_env_agent(
+            None, pid_lookup=lambda n: 100, ancestor_lookup=lambda: 100))
 
 
 if __name__ == "__main__":
