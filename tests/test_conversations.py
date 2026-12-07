@@ -86,11 +86,27 @@ class BuildTest(unittest.TestCase):
 
     def test_agy(self):
         cid = str(uuid.uuid4())
-        resumed = programs.build("agy", "bob", resume=True, conversation=cid)
+        resumed = programs.build("agy", "bob", resume=True, conversation=cid,
+                                 extra_args=["--model", "gemini-2.5-pro"])
         self.assertEqual(self.flag(resumed, "--conversation"), cid)
+        self.assertEqual(resumed.env.get("AGY_CLI_DISABLE_AUTO_UPDATE"), "true")
+        self.assertEqual(resumed.argv[-2:], ["--model", "gemini-2.5-pro"])
         unknown = programs.build("agy", "bob", resume=True)
         self.assertEqual((unknown.conversation, self.flag(unknown, "--conversation")), (None, None))
         self.assertNotIn("--continue", unknown.argv)
+        claude = programs.build("claude", "alice")
+        self.assertNotIn("AGY_CLI_DISABLE_AUTO_UPDATE", claude.env)
+
+    def test_agy_helper_subprocesses_use_no_window(self):
+        from unittest import mock
+
+        done = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch("host.programs.subprocess.run", return_value=done) as run_mock:
+            programs.agy_hub_registered()
+            programs.register_agy_hub()
+        self.assertEqual(run_mock.call_count, 2)
+        for call in run_mock.call_args_list:
+            self.assertEqual(call.kwargs.get("creationflags"), programs.NO_WINDOW)
 
 
 class WorkspaceTest(unittest.TestCase):
@@ -155,6 +171,40 @@ class TrackAgyTest(unittest.IsolatedAsyncioTestCase):
         theirs = agy_conversation(self.convs, str(self.work))
         self.manager.conversation_seen("carol", theirs)
         self.assertIsNone(await self.track())
+
+    async def test_same_folder_agents_match_nearest_enter(self):
+        from unittest import mock
+
+        self.manager.create("carol", "agy", str(self.work))
+        carol_session = self.manager.sessions["carol"] = FakeSession(1000.0)
+        self.session.started_ts = 1000.0
+        self.session.enters.append(1010.0)
+        carol_session.enters.append(1015.0)
+        cid_bob = agy_conversation(self.convs, str(self.work))
+        cid_carol = agy_conversation(self.convs, str(self.work))
+        found = [
+            (cid_bob, 1010.5, self.convs / f"{cid_bob}.db"),
+            (cid_carol, 1015.5, self.convs / f"{cid_carol}.db"),
+        ]
+        with mock.patch("host.conversations.new_agy_conversations", return_value=found):
+            await self.track()
+        self.assertEqual(self.manager.agents["bob"].conversation, cid_bob)
+        self.assertEqual(self.manager.agents["carol"].conversation, cid_carol)
+
+    async def test_same_folder_ambiguous_enters_are_not_guessed(self):
+        from unittest import mock
+
+        self.manager.create("carol", "agy", str(self.work))
+        carol_session = self.manager.sessions["carol"] = FakeSession(1000.0)
+        self.session.started_ts = 1000.0
+        self.session.enters.append(1010.0)
+        carol_session.enters.append(1010.3)
+        cid = agy_conversation(self.convs, str(self.work))
+        found = [(cid, 1010.6, self.convs / f"{cid}.db")]
+        with mock.patch("host.conversations.new_agy_conversations", return_value=found):
+            await self.track()
+        self.assertIsNone(self.manager.agents["bob"].conversation)
+        self.assertIsNone(self.manager.agents["carol"].conversation)
 
 
 class ClaudeHistoryTest(unittest.TestCase):

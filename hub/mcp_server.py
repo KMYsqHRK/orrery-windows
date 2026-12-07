@@ -4,15 +4,19 @@ No third-party packages: MCP over stdio is newline-delimited JSON-RPC 2.0.
 Each agent CLI (Claude Code, Antigravity) starts its own copy of this
 process; they all share one hub.db.
 
-Who am I: ``--agent NAME``, else ``ORRERY_AGENT``, else a name made from the
-working directory and the MCP client (e.g. ``myproject-claude``). The host
-always passes the name; the fallback is for sessions started by hand.
+Who am I:
+- ``--agent NAME`` (Claude Code per-launch MCP config, or explicit CLI use).
+- Otherwise ``ORRERY_AGENT`` (Antigravity's global MCP registration), served
+  only when the nearest ``agy.exe``/``claude.exe`` ancestor matches the pid
+  recorded by the host for that agent. Foreign sessions receive an MCP server
+  with no tools and are never registered in hub.db.
 
     python hub/mcp_server.py [--agent NAME] [--db PATH]
 """
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import re
@@ -21,7 +25,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from hub.db import Hub, HubError, IMPORTANCE  # noqa: E402
+from hub.db import Hub, HubError, IMPORTANCE, check_name  # noqa: E402
 
 _VERSION_FILE = Path(__file__).resolve().parent.parent / "VERSION"
 VERSION = _VERSION_FILE.read_text(encoding="utf-8").strip()
@@ -79,11 +83,115 @@ TOOLS = [
 ]
 
 
-def fallback_name(client: str) -> str:
-    base = re.sub(r"[^A-Za-z0-9_.-]+", "-", Path.cwd().name).strip("-.") or "agent"
-    if not base[0].isalpha():
-        base = "a-" + base
-    return f"{base[:40]}-{program_of(client)}"
+CLI_EXES = frozenset({"agy.exe", "claude.exe"})
+TH32CS_SNAPPROCESS = 0x00000002
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("cntUsage", ctypes.c_uint32),
+        ("th32ProcessID", ctypes.c_uint32),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", ctypes.c_uint32),
+        ("cntThreads", ctypes.c_uint32),
+        ("th32ParentProcessID", ctypes.c_uint32),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", ctypes.c_uint32),
+        ("szExeFile", ctypes.c_wchar * 260),
+    ]
+
+
+def _state_dir() -> Path:
+    configured = os.environ.get("ORRERY_WIN_STATE")
+    if configured:
+        return Path(configured).expanduser()
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.local/share")
+    return Path(base) / "orrery-win"
+
+
+def recorded_agent_pid(name: str) -> int | None:
+    try:
+        clean = check_name(name)
+    except HubError:
+        return None
+    path = _state_dir() / "agents" / clean / "pid"
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+        pid = int(text)
+    except (OSError, ValueError):
+        return None
+    return pid if pid > 0 else None
+
+
+def _process_table() -> dict[int, tuple[int, str]]:
+    """Map pid -> (parent_pid, exe_name) on Windows via Toolhelp32."""
+    if sys.platform != "win32":
+        return {}
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    kernel32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+    kernel32.Process32FirstW.restype = ctypes.c_int
+    kernel32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+    kernel32.Process32NextW.restype = ctypes.c_int
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
+
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snap or snap == INVALID_HANDLE_VALUE:
+        return {}
+    table: dict[int, tuple[int, str]] = {}
+    try:
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+        if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+            while True:
+                table[entry.th32ProcessID] = (entry.th32ParentProcessID, entry.szExeFile)
+                if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                    break
+    finally:
+        kernel32.CloseHandle(snap)
+    return table
+
+
+def nearest_cli_ancestor(pid: int | None = None,
+                         table: dict[int, tuple[int, str]] | None = None) -> int | None:
+    """PID of the closest agy.exe or claude.exe ancestor of ``pid`` (excluding ``pid`` itself)."""
+    current = os.getpid() if pid is None else pid
+    procs = _process_table() if table is None else table
+    row = procs.get(current)
+    if row is None:
+        return None
+    cur = row[0]
+    visited: set[int] = {current}
+    while cur and cur not in visited:
+        visited.add(cur)
+        parent_row = procs.get(cur)
+        if parent_row is None:
+            return None
+        ppid, exe = parent_row
+        if exe.lower() in CLI_EXES:
+            return cur
+        cur = ppid
+    return None
+
+
+def check_env_agent(name: str | None, *, pid_lookup=recorded_agent_pid,
+                    ancestor_lookup=nearest_cli_ancestor) -> tuple[bool, int | None, int | None]:
+    """Return ``(authorized, expected_pid, ancestor_pid)`` for ``ORRERY_AGENT``."""
+    if not name:
+        return False, None, None
+    expected = pid_lookup(name)
+    ancestor = ancestor_lookup()
+    return (expected is not None and ancestor == expected), expected, ancestor
+
+
+def authorize_env_agent(name: str | None, *, pid_lookup=recorded_agent_pid,
+                        ancestor_lookup=nearest_cli_ancestor) -> bool:
+    """True only when ``name`` has a host-recorded pid matching our nearest CLI ancestor."""
+    return check_env_agent(name, pid_lookup=pid_lookup, ancestor_lookup=ancestor_lookup)[0]
 
 
 def program_of(client: str) -> str:
@@ -106,18 +214,21 @@ def format_messages(messages: list[dict]) -> str:
 
 
 class Server:
-    def __init__(self, hub: Hub, name: str | None):
+    def __init__(self, hub: Hub, name: str | None, *, enabled: bool = True):
         self.hub, self.name, self.error = hub, name, None
+        self.enabled = bool(enabled and name)
 
     def identify(self, client: str) -> None:
-        if not self.name:
-            self.name = fallback_name(client)
+        if not self.enabled:
+            return
         try:
             self.hub.register(self.name, program=program_of(client), cwd=os.getcwd())
         except HubError as exc:
             self.error = str(exc)
 
     def call(self, tool: str, args: dict) -> str:
+        if not self.enabled:
+            raise HubError("hub tools are disabled for this session")
         if self.error:
             raise HubError(f"this session has no valid agent name: {self.error}")
         me = self.name
@@ -170,14 +281,15 @@ class Server:
         if method == "initialize":
             self.identify(str((params.get("clientInfo") or {}).get("name") or ""))
             asked = params.get("protocolVersion")
+            instructions = (INSTRUCTIONS + f" You are '{self.name}'.") if self.enabled else ""
             return result(rid, dict(
                 protocolVersion=asked if asked in PROTOCOLS else PROTOCOLS[0],
                 capabilities=dict(tools={}), serverInfo=SERVER,
-                instructions=INSTRUCTIONS + f" You are '{self.name}'."))
+                instructions=instructions))
         if method == "ping":
             return result(rid, {})
         if method == "tools/list":
-            return result(rid, dict(tools=TOOLS))
+            return result(rid, dict(tools=TOOLS if self.enabled else []))
         if method == "tools/call":
             args = params.get("arguments") or {}
             try:
@@ -219,12 +331,23 @@ def serve(server: Server, stdin=None, stdout=None) -> None:
 
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="ORRERY hub MCP server (stdio)")
-    parser.add_argument("--agent", default=os.environ.get("ORRERY_AGENT"))
+    parser.add_argument("--agent", default=None)
     parser.add_argument("--db", default=None, help="hub.db path (default: ORRERY_HUB_DB or %%LOCALAPPDATA%%)")
     args = parser.parse_args(argv)
+    if args.agent is not None:
+        name = args.agent.strip() or None
+        enabled = name is not None
+    else:
+        env_name = (os.environ.get("ORRERY_AGENT") or "").strip()
+        enabled, expected, ancestor = check_env_agent(env_name)
+        if env_name and not enabled:
+            print(f"orrery-hub: disabled for ORRERY_AGENT={env_name!r} "
+                  f"(expected_pid={expected}, ancestor_pid={ancestor})",
+                  file=sys.stderr, flush=True)
+        name = env_name if enabled else None
     hub = Hub(args.db)
     try:
-        serve(Server(hub, args.agent))
+        serve(Server(hub, name, enabled=enabled))
     finally:
         hub.close()
 

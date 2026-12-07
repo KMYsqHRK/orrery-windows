@@ -25,6 +25,7 @@ HOOK = Path(__file__).resolve().parent / "hook.py"
 HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
 MCP_NAME = "orrery-hub"
 PROGRAMS = ("claude", "agy")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def state_dir() -> Path:
@@ -33,6 +34,10 @@ def state_dir() -> Path:
         return Path(configured).expanduser()
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.local/share")
     return Path(base) / "orrery-win"
+
+
+def agent_pid_path(name: str) -> Path:
+    return state_dir() / "agents" / name / "pid"
 
 
 def resolve_launcher(path: str) -> str:
@@ -111,6 +116,9 @@ def build(program: str, name: str, *, resume: bool = False, conversation: str | 
     folder.mkdir(parents=True, exist_ok=True)
     env = clean_environment(dict(os.environ))
     env["ORRERY_AGENT"] = name
+    env["ORRERY_WIN_STATE"] = str(state_dir())
+    if program == "agy":
+        env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
     if hub_db:
         env["ORRERY_HUB_DB"] = hub_db
     if host_url:
@@ -169,7 +177,8 @@ def agy_hub_registered() -> bool | str | None:
         return None
     try:
         out = subprocess.run([exe, "mcp", "list"], capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=20).stdout
+                             encoding="utf-8", errors="replace", timeout=20,
+                             creationflags=NO_WINDOW).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     return hub_registration(out)
@@ -181,7 +190,7 @@ def register_agy_hub() -> str:
         raise FileNotFoundError("agy was not found")
     done = subprocess.run([exe, "mcp", "add", MCP_NAME, sys.executable, str(MCP_SERVER)],
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=30)
+                          timeout=30, creationflags=NO_WINDOW)
     if done.returncode != 0:
         raise RuntimeError((done.stderr or done.stdout).strip()[:500])
     return done.stdout.strip()

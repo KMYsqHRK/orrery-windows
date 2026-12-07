@@ -478,6 +478,40 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         async with self.http.get(self.base + "/api/state") as response:
             self.assertEqual((await response.json())["agents"], [])
 
+    async def test_extra_args_create_update_and_launch(self):
+        status, created = await self.post(
+            "/api/agents",
+            dict(name="tuned", program="agy", cwd=self.tmp.name, start=True,
+                 extra_args=["--model", "gemini-2.5-pro"]),
+        )
+        self.assertEqual(status, 200, created)
+        self.assertEqual(self.launches[-1][2].get("extra_args"), ["--model", "gemini-2.5-pro"])
+
+        pid_path = Path(self.tmp.name) / "agents" / "tuned" / "pid"
+        self.assertTrue(pid_path.is_file())
+        self.assertGreater(int(pid_path.read_text(encoding="utf-8").strip()), 0)
+
+        async with self.http.patch(
+            self.base + "/api/agents/tuned",
+            json=dict(extra_args=["--model", "claude-opus"]),
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+            body = await resp.json()
+            self.assertEqual(body["extra_args"], ["--model", "claude-opus"])
+            self.assertTrue(body["restart_required"])
+
+        async with self.http.patch(
+            self.base + "/api/agents/tuned",
+            json=dict(extra_args="not-a-list"),
+        ) as resp:
+            self.assertEqual(resp.status, 400)
+
+        await self.post("/api/agents/tuned/stop")
+        await asyncio.sleep(0.2)
+        status, _ = await self.post("/api/agents/tuned/start")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.launches[-1][2].get("extra_args"), ["--model", "claude-opus"])
+
     async def read_until(self, ws, needle, timeout=15):
         seen = ""
         deadline = asyncio.get_running_loop().time() + timeout
@@ -616,6 +650,153 @@ class RemoteAccessTest(unittest.TestCase):
         from host.sessions import for_viewer
 
         self.assertEqual(for_viewer("a\x1b[2J\x1b[3J\x1b[Hb\x1b[3Jc"), "a\x1b[2J\x1b[Hbc")
+
+    def test_late_terminal_replies_and_queries(self):
+        from host.sessions import Session, without_queries
+
+        self.assertEqual(without_queries("hi\x1b[?2027$p\x1b[?u!"), "hi!")
+
+        class FakeProc:
+            def __init__(self):
+                self.written = []
+
+            def write(self, data):
+                self.written.append(data)
+
+        loop = asyncio.new_event_loop()
+        try:
+            session = Session("agy1", loop, "agy")
+            session.status = "running"
+            session.proc = FakeProc()
+            viewer = object()
+            session.owner = viewer
+            session.viewer_input(viewer, "\x1b[?2027;0$y")
+            session.viewer_input(viewer, "\x1b[?1u")
+            self.assertEqual(session.proc.written, [])
+            session.viewer_input(viewer, "hello\x1b[?2027;0$y")
+            self.assertEqual(session.proc.written, ["hello"])
+
+            claude = Session("claude1", loop, "claude")
+            claude.status = "running"
+            claude.proc = FakeProc()
+            claude.owner = viewer
+            claude.viewer_input(viewer, "\x1b[?2027;0$y")
+            claude.viewer_input(viewer, "\x1b[?1u")
+            self.assertEqual(claude.proc.written, ["\x1b[?2027;0$y", "\x1b[?1u"])
+        finally:
+            loop.close()
+
+    def test_write_ignores_closed_pty_eof(self):
+        from host.sessions import Session
+
+        class DeadProc:
+            def write(self, data):
+                raise EOFError("Pty is closed")
+
+        loop = asyncio.new_event_loop()
+        try:
+            session = Session("dead", loop, "agy")
+            session.status = "running"
+            session.proc = DeadProc()
+            session.write("hello\r")  # Must not raise.
+        finally:
+            loop.close()
+
+    def test_submit_sets_injecting_while_sending(self):
+        from host import sessions as sess_mod
+
+        class FakeProc:
+            def __init__(self, session):
+                self.session = session
+                self.states = []
+
+            def write(self, data):
+                self.states.append((data, self.session.injecting))
+
+        async def run():
+            loop = asyncio.get_running_loop()
+            session = sess_mod.Session("s1", loop, "agy")
+            session.status = "running"
+            proc = FakeProc(session)
+            session.proc = proc
+            old_delay = sess_mod.ENTER_DELAY
+            sess_mod.ENTER_DELAY = 0.01
+            try:
+                await asyncio.gather(
+                    session.submit(object(), "first"),
+                    session.submit(object(), "second"),
+                )
+            finally:
+                sess_mod.ENTER_DELAY = old_delay
+            self.assertFalse(session.injecting)
+            self.assertEqual(
+                proc.states,
+                [("first", True), ("\r", True), ("second", True), ("\r", True)],
+            )
+
+        asyncio.run(run())
+
+    def test_submit_and_type_notice_do_not_interleave(self):
+        import types
+        from host import sessions as sess_mod
+        from host.dispatcher import Dispatcher
+
+        class FakeProc:
+            def __init__(self):
+                self.written = []
+
+            def write(self, data):
+                self.written.append(data)
+
+        async def run():
+            loop = asyncio.get_running_loop()
+            notified = []
+            hub = types.SimpleNamespace(mark_notified=lambda mid, rec: notified.append((mid, rec)))
+            manager = types.SimpleNamespace(hub=hub, sessions={})
+            dispatcher = Dispatcher(manager, enter_delay=0.02)
+            rows = [{"message_id": 1, "recipient": "s1", "sender": "alice",
+                     "subject": "ping", "importance": "normal"}]
+
+            # Case A: type_notice starts first, submit arrives mid-delay -> serialized cleanly.
+            session = sess_mod.Session("s1", loop, "agy")
+            session.status = "running"
+            proc = FakeProc()
+            session.proc = proc
+            old_delay = sess_mod.ENTER_DELAY
+            sess_mod.ENTER_DELAY = 0.02
+            try:
+                t1 = asyncio.create_task(dispatcher.type_notice(session, rows, before_submit=0.0))
+                await asyncio.sleep(0.005)
+                t2 = asyncio.create_task(session.submit(object(), "user prompt"))
+                await asyncio.gather(t1, t2)
+            finally:
+                sess_mod.ENTER_DELAY = old_delay
+            self.assertEqual(len(proc.written), 4)
+            self.assertIn("alice", proc.written[0])
+            self.assertEqual(proc.written[1], "\r")
+            self.assertEqual(proc.written[2], "user prompt")
+            self.assertEqual(proc.written[3], "\r")
+            self.assertEqual(notified, [(1, "s1")])
+
+            # Case B: submit acquires the lock first -> stale type_notice skips without mark_notified.
+            notified.clear()
+            session2 = sess_mod.Session("s2", loop, "agy")
+            session2.status = "running"
+            proc2 = FakeProc()
+            session2.proc = proc2
+            sess_mod.ENTER_DELAY = 0.02
+            try:
+                t1 = asyncio.create_task(session2.submit(object(), "user first"))
+                await asyncio.sleep(0.005)
+                t2 = asyncio.create_task(dispatcher.type_notice(session2, rows, before_submit=0.0))
+                await asyncio.gather(t1, t2)
+            finally:
+                sess_mod.ENTER_DELAY = old_delay
+            self.assertEqual(proc2.written, ["user first", "\r"])
+            self.assertEqual(notified, [])
+            self.assertFalse(session2.injecting)
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":
