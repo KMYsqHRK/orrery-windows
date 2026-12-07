@@ -178,15 +178,20 @@ def nearest_cli_ancestor(pid: int | None = None,
     return None
 
 
+def check_env_agent(name: str | None, *, pid_lookup=recorded_agent_pid,
+                    ancestor_lookup=nearest_cli_ancestor) -> tuple[bool, int | None, int | None]:
+    """Return ``(authorized, expected_pid, ancestor_pid)`` for ``ORRERY_AGENT``."""
+    if not name:
+        return False, None, None
+    expected = pid_lookup(name)
+    ancestor = ancestor_lookup()
+    return (expected is not None and ancestor == expected), expected, ancestor
+
+
 def authorize_env_agent(name: str | None, *, pid_lookup=recorded_agent_pid,
                         ancestor_lookup=nearest_cli_ancestor) -> bool:
     """True only when ``name`` has a host-recorded pid matching our nearest CLI ancestor."""
-    if not name:
-        return False
-    expected = pid_lookup(name)
-    if expected is None:
-        return False
-    return ancestor_lookup() == expected
+    return check_env_agent(name, pid_lookup=pid_lookup, ancestor_lookup=ancestor_lookup)[0]
 
 
 def program_of(client: str) -> str:
@@ -334,16 +339,11 @@ def main(argv=None) -> None:
         enabled = name is not None
     else:
         env_name = (os.environ.get("ORRERY_AGENT") or "").strip()
-        if env_name:
-            expected = recorded_agent_pid(env_name)
-            ancestor = nearest_cli_ancestor()
-            enabled = expected is not None and ancestor == expected
-            if not enabled:
-                print(f"orrery-hub: disabled for ORRERY_AGENT={env_name!r} "
-                      f"(expected_pid={expected}, ancestor_pid={ancestor})",
-                      file=sys.stderr, flush=True)
-        else:
-            enabled = False
+        enabled, expected, ancestor = check_env_agent(env_name)
+        if env_name and not enabled:
+            print(f"orrery-hub: disabled for ORRERY_AGENT={env_name!r} "
+                  f"(expected_pid={expected}, ancestor_pid={ancestor})",
+                  file=sys.stderr, flush=True)
         name = env_name if enabled else None
     hub = Hub(args.db)
     try:

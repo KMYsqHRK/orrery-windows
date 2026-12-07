@@ -139,18 +139,25 @@ class Dispatcher:
                     self.repeated[(row["message_id"], key)] += 1
             session.injecting = True
             session.notified(now)
-            task = asyncio.get_running_loop().create_task(self.type_notice(session, rows))
+            before_submit = getattr(session, "last_submit", 0.0)
+            task = asyncio.get_running_loop().create_task(
+                self.type_notice(session, rows, before_submit=before_submit))
             self.tasks.add(task)
             task.add_done_callback(self.tasks.discard)
             woken.append(session.name)
         return woken
 
-    async def type_notice(self, session, rows: list[dict]) -> None:
+    async def type_notice(self, session, rows: list[dict], *,
+                          before_submit: float | None = None) -> None:
         lock = getattr(session, "inject_lock", None)
         try:
             if lock is not None:
                 await lock.acquire()
             try:
+                if getattr(session, "status", "running") != "running":
+                    return
+                if before_submit is not None and getattr(session, "last_submit", 0.0) > before_submit:
+                    return  # A composer submit ran first; leave unread for the next tick.
                 session.injecting = True
                 session.write(session.pasted(notice(rows)), user=False)
                 await asyncio.sleep(self.enter_delay)

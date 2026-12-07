@@ -736,6 +736,68 @@ class RemoteAccessTest(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_submit_and_type_notice_do_not_interleave(self):
+        import types
+        from host import sessions as sess_mod
+        from host.dispatcher import Dispatcher
+
+        class FakeProc:
+            def __init__(self):
+                self.written = []
+
+            def write(self, data):
+                self.written.append(data)
+
+        async def run():
+            loop = asyncio.get_running_loop()
+            notified = []
+            hub = types.SimpleNamespace(mark_notified=lambda mid, rec: notified.append((mid, rec)))
+            manager = types.SimpleNamespace(hub=hub, sessions={})
+            dispatcher = Dispatcher(manager, enter_delay=0.02)
+            rows = [{"message_id": 1, "recipient": "s1", "sender": "alice",
+                     "subject": "ping", "importance": "normal"}]
+
+            # Case A: type_notice starts first, submit arrives mid-delay -> serialized cleanly.
+            session = sess_mod.Session("s1", loop, "agy")
+            session.status = "running"
+            proc = FakeProc()
+            session.proc = proc
+            old_delay = sess_mod.ENTER_DELAY
+            sess_mod.ENTER_DELAY = 0.02
+            try:
+                t1 = asyncio.create_task(dispatcher.type_notice(session, rows, before_submit=0.0))
+                await asyncio.sleep(0.005)
+                t2 = asyncio.create_task(session.submit(object(), "user prompt"))
+                await asyncio.gather(t1, t2)
+            finally:
+                sess_mod.ENTER_DELAY = old_delay
+            self.assertEqual(len(proc.written), 4)
+            self.assertIn("alice", proc.written[0])
+            self.assertEqual(proc.written[1], "\r")
+            self.assertEqual(proc.written[2], "user prompt")
+            self.assertEqual(proc.written[3], "\r")
+            self.assertEqual(notified, [(1, "s1")])
+
+            # Case B: submit acquires the lock first -> stale type_notice skips without mark_notified.
+            notified.clear()
+            session2 = sess_mod.Session("s2", loop, "agy")
+            session2.status = "running"
+            proc2 = FakeProc()
+            session2.proc = proc2
+            sess_mod.ENTER_DELAY = 0.02
+            try:
+                t1 = asyncio.create_task(session2.submit(object(), "user first"))
+                await asyncio.sleep(0.005)
+                t2 = asyncio.create_task(dispatcher.type_notice(session2, rows, before_submit=0.0))
+                await asyncio.gather(t1, t2)
+            finally:
+                sess_mod.ENTER_DELAY = old_delay
+            self.assertEqual(proc2.written, ["user first", "\r"])
+            self.assertEqual(notified, [])
+            self.assertFalse(session2.injecting)
+
+        asyncio.run(run())
+
 
 if __name__ == "__main__":
     unittest.main()

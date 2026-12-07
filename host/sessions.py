@@ -143,6 +143,7 @@ class Session:
         self.started_ts: float | None = None
         self.last_output = 0.0
         self.last_input = 0.0
+        self.last_submit = 0.0
         self.enters: deque[float] = deque(maxlen=20)  # When Enter was typed, by anyone.
         self.rows, self.cols = 30, 120
 
@@ -265,6 +266,7 @@ class Session:
             self.owner = viewer
             self.injecting = True
             try:
+                self.last_submit = time.time()
                 self.write(self.pasted(text), user=False)
                 await asyncio.sleep(ENTER_DELAY)
                 self.write("\r", user=False)
