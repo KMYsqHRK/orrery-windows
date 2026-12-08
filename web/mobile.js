@@ -301,7 +301,7 @@ function renderMail() {
         el('span', {textContent: m.recipients}),
       ),
       el('div', {className: 'm-mail-subj', textContent: m.subject}),
-      el('div', {className: 'm-mail-time', textContent: ago(m.created_ts)}),
+      el('div', {className: 'm-mail-time', textContent: ago(m.ts)}),
       el('div', {className: 'm-mail-body', textContent: m.body || ''}),
     );
     item.addEventListener('click', () => {
