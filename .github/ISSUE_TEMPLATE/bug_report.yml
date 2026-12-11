@@ -46,7 +46,7 @@ body:
     id: expected_actual
     attributes:
       label: Expected vs. Actual Behavior / 期待する動作と実際の動作
-      description: What did you expect to happen, and what happened instead?
+      description: What did you expect to happen, and what happened instead? / 期待した動作と実際の動作を教えてください。
     validations:
       required: true
 
@@ -66,6 +66,6 @@ body:
     id: logs
     attributes:
       label: Logs or Screenshots / ログ・スクリーンショット（任意）
-      description: Paste relevant host logs, error messages, or screenshots if available.
+      description: Paste relevant host logs, error messages, or screenshots if available. Please redact tokens and Tailscale hostnames/IPs. / 関連するログやスクリーンショットがあれば貼ってください（トークンや Tailscale のホスト名・IP などは伏せてください）。
     validations:
       required: false

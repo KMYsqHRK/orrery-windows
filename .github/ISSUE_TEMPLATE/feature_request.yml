@@ -12,7 +12,7 @@ body:
     id: problem
     attributes:
       label: Problem or Motivation / 解決したい課題・背景
-      description: What problem does this solve, or what workflow would it improve?
+      description: What problem does this solve, or what workflow would it improve? / どんな課題を解決したいか、どの作業を改善したいかを教えてください。
     validations:
       required: true
 
@@ -20,7 +20,7 @@ body:
     id: proposal
     attributes:
       label: Proposed Solution / 提案・期待する動作
-      description: Describe how you would like it to work.
+      description: Describe how you would like it to work. / どのように動作してほしいかを教えてください。
     validations:
       required: true
 
@@ -44,6 +44,6 @@ body:
     id: context
     attributes:
       label: Alternatives or Extra Context / 代替案・補足（任意）
-      description: Any alternative designs, screenshots, or references.
+      description: Any alternative designs, screenshots, or references. / 代替案・スクリーンショット・参考情報などがあればご記入ください。
     validations:
       required: false
