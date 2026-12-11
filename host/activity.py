@@ -73,6 +73,15 @@ def bottom(rows: list[str], count: int) -> list[str]:
     return rows[max(0, end - count):end]
 
 
+def dialog_excerpt(rows: list[str], max_lines: int = DIALOG_ROWS) -> str:
+    """Plain-text excerpt of the confirmation dialog near the bottom of the screen."""
+    tail = bottom(rows, max_lines)
+    start = 0
+    while start < len(tail) and not tail[start].strip():
+        start += 1
+    return "\n".join(line.rstrip() for line in tail[start:])
+
+
 def screen_state(program: str, rows: list[str]) -> str:
     """'idle', 'busy' or 'dialog' from the screen alone.
 

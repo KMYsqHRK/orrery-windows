@@ -114,6 +114,12 @@ class ScreenStateTest(unittest.TestCase):
         said = ["> 1. スクロールを直して", ""]
         self.assertEqual(activity.screen_state("claude", said + CLAUDE_IDLE_GT[-4:] + blank), "idle")
 
+    def test_dialog_excerpt_trims_blank_edges(self):
+        rows = ["old line"] * 25 + ["", "  Run command?  ", "  ❯ 1. Yes  ", "    2. No", "", ""]
+        excerpt = activity.dialog_excerpt(rows, max_lines=4)
+        self.assertEqual(excerpt, "  Run command?\n  ❯ 1. Yes\n    2. No")
+        self.assertEqual(activity.dialog_excerpt(["", "   ", ""]), "")
+
 
 class ClaudeActivityTest(unittest.TestCase):
     """The screen's busy marker beats a hook; a screen it cannot read does not."""

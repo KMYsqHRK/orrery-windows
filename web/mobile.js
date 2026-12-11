@@ -111,6 +111,14 @@ function renderSummary() {
   badgeMail.textContent = String(unread);
 }
 
+function attentionSnippet(text) {
+  if (!text) return '';
+  const lines = text.split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !/^[─━═\-─]+$/.test(line));
+  return lines.slice(-3).join('\n');
+}
+
 function renderAgents() {
   const list = $('m-agents');
   const q = $('m-filter').value.trim().toLowerCase();
@@ -149,7 +157,12 @@ function renderAgents() {
       });
       foot.append(resumeBtn);
     }
-    card.append(top, foot);
+    card.append(top);
+    if (running && s === 'attention' && agent.attention_text) {
+      const snippet = attentionSnippet(agent.attention_text);
+      if (snippet) card.append(el('div', {className: 'm-card-attn', textContent: snippet}));
+    }
+    card.append(foot);
     card.addEventListener('click', () => selectAgent(agent.name, true));
     list.append(card);
   }
@@ -164,6 +177,7 @@ function renderChatHeader() {
     $('m-btn-resume').hidden = true;
     $('m-btn-start').hidden = true;
     $('m-quick').hidden = true;
+    $('m-attn-preview').hidden = true;
     $('m-composer').hidden = true;
     return;
   }
@@ -175,10 +189,21 @@ function renderChatHeader() {
   $('m-btn-resume').hidden = running;
   $('m-btn-start').hidden = running;
   $('m-composer').hidden = !running;
-  $('m-quick').hidden = !(running && s === 'attention');
 
   if (!userPickedView) {
     chatView = (agent.program === 'claude' || agent.program === 'agy') ? 'history' : 'screen';
+  }
+  const showQuick = running && s === 'attention';
+  $('m-quick').hidden = !showQuick;
+  const attnText = (agent.attention_text || '').trim();
+  const showPreview = showQuick && chatView !== 'screen' && Boolean(attnText);
+  $('m-attn-preview').hidden = !showPreview;
+  if (showPreview) {
+    const pre = $('m-attn-text');
+    if (pre.textContent !== attnText) {
+      pre.textContent = attnText;
+      pre.scrollTop = pre.scrollHeight;
+    }
   }
   $('m-view-history').classList.toggle('on', chatView === 'history');
   $('m-view-screen').classList.toggle('on', chatView === 'screen');
@@ -361,6 +386,10 @@ $('m-view-screen').addEventListener('click', () => {
   pinnedBottom = true;
   renderChatHeader();
   refreshChat(true);
+});
+
+$('m-attn-open-screen').addEventListener('click', () => {
+  $('m-view-screen').click();
 });
 
 for (const scroller of [$('m-history'), $('m-screen')]) {

@@ -798,6 +798,37 @@ class RemoteAccessTest(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_snapshot_includes_attention_text_only_when_attention(self):
+        from host.sessions import Manager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_state = os.environ.get("ORRERY_WIN_STATE")
+            os.environ["ORRERY_WIN_STATE"] = tmp
+            loop = asyncio.new_event_loop()
+            manager = None
+            try:
+                manager = Manager(loop, hub_db=str(Path(tmp) / "hub.db"))
+                manager.create("alice", "claude", tmp)
+                session = manager.session("alice")
+                session.status = "running"
+                session.activity = "attention"
+                session.screen_rows = lambda: ["", "Do you want to run rm -rf?", "❯ 1. Yes", "  2. No", ""]
+                (snap,) = manager.snapshot()
+                self.assertIn("Do you want to run rm -rf?", snap["attention_text"])
+                self.assertIn("❯ 1. Yes", snap["attention_text"])
+
+                session.activity = "idle"
+                (snap_idle,) = manager.snapshot()
+                self.assertIsNone(snap_idle["attention_text"])
+            finally:
+                if manager is not None:
+                    manager.hub.close()
+                loop.close()
+                if old_state is None:
+                    os.environ.pop("ORRERY_WIN_STATE", None)
+                else:
+                    os.environ["ORRERY_WIN_STATE"] = old_state
+
 
 if __name__ == "__main__":
     unittest.main()
