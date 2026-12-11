@@ -74,24 +74,50 @@ def bottom(rows: list[str], count: int) -> list[str]:
 
 
 DIALOG_TOP_BORDER = re.compile(r"^\s*(?:─{8,}|[╭┌][─━]{4,})")
+_OPTION_LINE = re.compile(r"^\s*(?:[❯>]\s|\d+\.\s)")
+_QUESTION_LINE = re.compile(r"[?？]\s*$|Do you want|\(y/n\)", re.IGNORECASE)
 
 
 def dialog_excerpt(rows: list[str], max_lines: int = DIALOG_ROWS) -> str:
     """Plain-text excerpt of the confirmation dialog near the bottom of the screen."""
     tail = bottom(rows, max_lines)
     # Trim any older transcript lines above the dialog's top border.
+    trimmed = False
     for i in range(len(tail) - 1, -1, -1):
         if not DIALOG_TOP_BORDER.match(tail[i]):
             continue
         below = tail[i + 1:]
+        first_non_empty = next((line.lstrip() for line in below if line.strip()), "")
+        # Antigravity draws a horizontal rule above each user prompt ("> ...");
+        # skip rules that belong to a past user turn rather than the dialog.
+        if first_non_empty.startswith(PROMPT_MARKS):
+            continue
         if not below or not dialog("\n".join(below)):
             continue
         # Don't cut below the question if the question itself sits just above this rule.
         above = [line.strip() for line in tail[max(0, i - 3):i] if line.strip()]
-        if any(re.search(r"[?？]\s*$|Do you want", line, re.IGNORECASE) for line in above):
+        if any(_QUESTION_LINE.search(line) for line in above):
             continue
         tail = below
+        trimmed = True
         break
+    if not trimmed:
+        # No dedicated dialog border: start at the paragraph containing the question.
+        q_idx = -1
+        for i in range(len(tail) - 1, -1, -1):
+            stripped = tail[i].strip(" │")
+            if not stripped or _OPTION_LINE.match(stripped):
+                continue
+            if _QUESTION_LINE.search(stripped):
+                q_idx = i
+                break
+        if q_idx >= 0:
+            para = q_idx
+            while para > 0 and tail[para - 1].strip() and not DIALOG_TOP_BORDER.match(tail[para - 1]):
+                if tail[para - 1].lstrip().startswith(PROMPT_MARKS):
+                    break
+                para -= 1
+            tail = tail[para:]
     start = 0
     while start < len(tail) and not tail[start].strip():
         start += 1
