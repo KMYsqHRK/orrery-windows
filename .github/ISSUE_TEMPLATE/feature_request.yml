@@ -1,0 +1,49 @@
+name: Feature Request / 機能要望・改善提案
+description: Suggest a new feature or improvement / 新機能や改善アイデアを提案する
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for your suggestion! Both Japanese and English are welcome.
+        ご提案ありがとうございます。日本語・英語どちらでも構いません。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation / 解決したい課題・背景
+      description: What problem does this solve, or what workflow would it improve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution / 提案・期待する動作
+      description: Describe how you would like it to work.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area / 関連領域
+      options:
+        - Antigravity CLI (agy)
+        - Claude Code (claude)
+        - Mobile UI / Tailscale
+        - Desktop UI
+        - Hub / MCP / Dispatcher
+        - Host / ConPTY / Sessions
+        - Documentation / Chore
+        - Other
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Alternatives or Extra Context / 代替案・補足（任意）
+      description: Any alternative designs, screenshots, or references.
+    validations:
+      required: false
