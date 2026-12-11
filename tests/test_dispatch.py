@@ -119,6 +119,9 @@ class ScreenStateTest(unittest.TestCase):
         excerpt = activity.dialog_excerpt(rows, max_lines=4)
         self.assertEqual(excerpt, "  Run command?\n  ❯ 1. Yes\n    2. No")
         self.assertEqual(activity.dialog_excerpt(["", "   ", ""]), "")
+        perm = activity.dialog_excerpt(["  old"] * 25 + CLAUDE_PERMISSION + [""])
+        self.assertIn("Do you want to proceed?", perm)
+        self.assertIn("1. Yes", perm)
 
 
 class ClaudeActivityTest(unittest.TestCase):

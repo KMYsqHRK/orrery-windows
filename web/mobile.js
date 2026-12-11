@@ -115,8 +115,17 @@ function attentionSnippet(text) {
   if (!text) return '';
   const lines = text.split('\n')
     .map((line) => line.trim())
-    .filter((line) => line && !/^[─━═\-─]+$/.test(line));
-  return lines.slice(-3).join('\n');
+    .filter((line) => line && !/^[\s─━═\-╭╮╰╯│┌┐└┘]+$/.test(line));
+  if (!lines.length) return '';
+  let qi = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/^[❯>]\s|^\d+\.\s/.test(lines[i])) continue;
+    if (/[?？]\s*$|Do you want|trust|\(y\/n\)/i.test(lines[i])) {
+      qi = i;
+      break;
+    }
+  }
+  return (qi >= 0 ? lines.slice(qi, qi + 3) : lines.slice(-3)).join('\n');
 }
 
 function renderAgents() {
