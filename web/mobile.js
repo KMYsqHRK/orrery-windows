@@ -114,13 +114,13 @@ function renderSummary() {
 function attentionSnippet(text) {
   if (!text) return '';
   const lines = text.split('\n')
-    .map((line) => line.trim())
+    .map((line) => line.replace(/^[\s│]+|[\s│]+$/g, ''))
     .filter((line) => line && !/^[\s─━═\-╭╮╰╯│┌┐└┘]+$/.test(line));
   if (!lines.length) return '';
   let qi = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
     if (/^[❯>]\s|^\d+\.\s/.test(lines[i])) continue;
-    if (/[?？]\s*$|Do you want|trust|\(y\/n\)/i.test(lines[i])) {
+    if (/[?？]\s*$|Do you want|\(y\/n\)/i.test(lines[i])) {
       qi = i;
       break;
     }
