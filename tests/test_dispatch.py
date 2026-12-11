@@ -122,6 +122,17 @@ class ScreenStateTest(unittest.TestCase):
         perm = activity.dialog_excerpt(["  old"] * 25 + CLAUDE_PERMISSION + [""])
         self.assertIn("Do you want to proceed?", perm)
         self.assertIn("1. Yes", perm)
+        # Older transcript lines above the dialog's top border are trimmed so the question sits at top.
+        agy_q = [
+            "older output line 1",
+            "older output line 2",
+            RULE,
+            "【テスト質問】この質問文は見えていますか？",
+            "❯ 1. 見えた",
+            "  2. 見切れた",
+            "↑/↓ Navigate · Enter to confirm · Esc to cancel",
+        ]
+        self.assertTrue(activity.dialog_excerpt(agy_q).startswith("【テスト質問】"))
 
 
 class ClaudeActivityTest(unittest.TestCase):

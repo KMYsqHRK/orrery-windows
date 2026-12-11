@@ -211,7 +211,7 @@ function renderChatHeader() {
     const pre = $('m-attn-text');
     if (pre.textContent !== attnText) {
       pre.textContent = attnText;
-      pre.scrollTop = pre.scrollHeight;
+      pre.scrollTop = 0;
     }
   }
   $('m-view-history').classList.toggle('on', chatView === 'history');

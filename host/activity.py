@@ -73,9 +73,25 @@ def bottom(rows: list[str], count: int) -> list[str]:
     return rows[max(0, end - count):end]
 
 
+DIALOG_TOP_BORDER = re.compile(r"^\s*(?:─{8,}|[╭┌][─━]{4,})")
+
+
 def dialog_excerpt(rows: list[str], max_lines: int = DIALOG_ROWS) -> str:
     """Plain-text excerpt of the confirmation dialog near the bottom of the screen."""
     tail = bottom(rows, max_lines)
+    # Trim any older transcript lines above the dialog's top border.
+    for i in range(len(tail) - 1, -1, -1):
+        if not DIALOG_TOP_BORDER.match(tail[i]):
+            continue
+        below = tail[i + 1:]
+        if not below or not dialog("\n".join(below)):
+            continue
+        # Don't cut below the question if the question itself sits just above this rule.
+        above = [line.strip() for line in tail[max(0, i - 3):i] if line.strip()]
+        if any(re.search(r"[?？]\s*$|Do you want", line, re.IGNORECASE) for line in above):
+            continue
+        tail = below
+        break
     start = 0
     while start < len(tail) and not tail[start].strip():
         start += 1
