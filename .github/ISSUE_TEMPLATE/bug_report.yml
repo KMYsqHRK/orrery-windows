@@ -1,0 +1,71 @@
+name: Bug Report / バグ報告
+description: Report a bug or unexpected behavior / 不具合や予期しない動作を報告する
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue! Both Japanese and English are welcome.
+        不具合のご報告ありがとうございます。日本語・英語どちらでも構いません。
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary / 現象の概要
+      description: Briefly describe what went wrong. / 何が起きたかを簡潔に教えてください。
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area / 関連領域
+      options:
+        - Antigravity CLI (agy)
+        - Claude Code (claude)
+        - Mobile UI / Tailscale
+        - Desktop UI
+        - Hub / MCP / Dispatcher
+        - Host / ConPTY / Sessions
+        - Other
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / 再現手順
+      placeholder: |
+        1. Start an agent ...
+        2. Open ...
+        3. See error / unexpected state
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior / 期待する動作と実際の動作
+      description: What did you expect to happen, and what happened instead? / 期待した動作と実際の動作を教えてください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment / 環境
+      placeholder: |
+        - orrery-windows version (or commit):
+        - Windows version:
+        - agy / claude version:
+        - Browser (desktop / mobile):
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or Screenshots / ログ・スクリーンショット（任意）
+      description: Paste relevant host logs, error messages, or screenshots if available. Please redact tokens and Tailscale hostnames/IPs. / 関連するログやスクリーンショットがあれば貼ってください（トークンや Tailscale のホスト名・IP などは伏せてください）。
+    validations:
+      required: false
