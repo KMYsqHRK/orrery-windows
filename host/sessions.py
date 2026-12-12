@@ -537,12 +537,17 @@ class Manager:
         out = []
         for key, agent in sorted(self.agents.items()):
             session = self.sessions.get(key)
+            act = session.activity if session else "stopped"
+            attn_text = (activity.dialog_excerpt(session.screen_rows())
+                         if session and session.status == "running" and act == "attention"
+                         else None)
             out.append(dict(asdict(agent),
                             status=session.status if session else "stopped",
                             exit_code=session.exit_code if session else None,
                             started_ts=session.started_ts if session else None,
                             last_output=session.last_output if session else None,
-                            activity=session.activity if session else "stopped",
+                            activity=act,
+                            attention_text=attn_text or None,
                             unread=unread.get(key, 0), queued=self.queued.get(key, 0),
                             waiting=self.waiting.get(key), paused=key in self.paused))
         return out

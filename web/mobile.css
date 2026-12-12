@@ -75,6 +75,10 @@ body{display:flex;flex-direction:column}
 .m-pill.attn{background:var(--amber);color:#1a1408;border-color:transparent;font-weight:600}
 .m-card-foot{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-dim)}
 .m-card-foot .spacer{flex:1}
+.m-card-attn{margin:0;padding:7px 9px;border-radius:8px;background:rgb(var(--theme-accent-rgb) / .08);
+  border:1px solid rgb(var(--theme-accent-rgb) / .28);color:var(--ink);font-family:var(--mono);font-size:11px;
+  line-height:1.45;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:3;
+  -webkit-box-orient:vertical;overflow:hidden}
 
 /* Chat tab */
 .m-chat-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;
@@ -109,8 +113,16 @@ body{display:flex;flex-direction:column}
   font-family:var(--mono);box-shadow:0 4px 14px rgba(0,0,0,.45);cursor:pointer}
 
 /* Quick response bar */
-.m-quick{flex:none;display:flex;align-items:center;gap:6px;padding:7px 12px;background:rgb(var(--theme-accent-rgb) / .08);
-  border-top:1px solid rgb(var(--theme-accent-rgb) / .35);overflow-x:auto}
+.m-quick{flex:none;display:flex;flex-direction:column;gap:7px;padding:8px 12px;background:rgb(var(--theme-accent-rgb) / .08);
+  border-top:1px solid rgb(var(--theme-accent-rgb) / .35)}
+.m-quick-row{display:flex;align-items:center;gap:6px;overflow-x:auto}
+.m-attn-preview{display:flex;flex-direction:column;gap:4px}
+.m-attn-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.m-attn-link{background:transparent;border:1px solid rgb(var(--theme-accent-rgb) / .4);border-radius:6px;
+  padding:2px 8px;font-size:11px;font-family:var(--mono);color:var(--amber);cursor:pointer}
+.m-attn-text{margin:0;padding:8px 10px;max-height:34dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  background:#07090d;border:1px solid rgb(var(--theme-accent-rgb) / .3);border-radius:8px;color:var(--ink);
+  font-family:var(--mono);font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
 .m-quick-label{font-size:11px;color:var(--amber);font-weight:600;white-space:nowrap;margin-right:2px}
 .m-qbtn{flex:1;min-width:44px;background:var(--panel-2);border:1px solid var(--hair);border-radius:8px;padding:7px 10px;
   font-family:var(--mono);font-size:13px;color:var(--ink);cursor:pointer}

@@ -55,12 +55,21 @@
     </div>
 
     <div id="m-quick" class="m-quick" hidden>
-      <span class="m-quick-label">判断待ち</span>
-      <button type="button" class="m-qbtn accent" data-input="1&#13;">1</button>
-      <button type="button" class="m-qbtn" data-input="2&#13;">2</button>
-      <button type="button" class="m-qbtn" data-input="3&#13;">3</button>
-      <button type="button" class="m-qbtn" data-input="&#13;">Enter</button>
-      <button type="button" class="m-qbtn danger" data-input="&#27;">Esc</button>
+      <div id="m-attn-preview" class="m-attn-preview" hidden>
+        <div class="m-attn-head">
+          <span class="m-quick-label">確認内容</span>
+          <button type="button" id="m-attn-open-screen" class="m-attn-link">画面で見る</button>
+        </div>
+        <pre id="m-attn-text" class="m-attn-text"></pre>
+      </div>
+      <div class="m-quick-row">
+        <span class="m-quick-label">判断待ち</span>
+        <button type="button" class="m-qbtn accent" data-input="1&#13;">1</button>
+        <button type="button" class="m-qbtn" data-input="2&#13;">2</button>
+        <button type="button" class="m-qbtn" data-input="3&#13;">3</button>
+        <button type="button" class="m-qbtn" data-input="&#13;">Enter</button>
+        <button type="button" class="m-qbtn danger" data-input="&#27;">Esc</button>
+      </div>
     </div>
 
     <form id="m-composer" class="m-composer">
