@@ -487,6 +487,53 @@ promptEl.addEventListener('input', () => {
   promptEl.style.height = `${Math.min(promptEl.scrollHeight, 110)}px`;
 });
 
+promptEl.addEventListener('keydown', (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    $('m-composer').requestSubmit();
+  } else if (event.key === 'Escape') {
+    if (!promptEl.value) {
+      event.preventDefault();
+      $('m-stop-btn').click();
+    } else {
+      promptEl.blur();
+    }
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if ($('m-create').open || activeTab !== 'chat') return;
+  const tag = (document.activeElement && document.activeElement.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+      || (document.activeElement && document.activeElement.isContentEditable)) {
+    return;
+  }
+  if (event.key === '/' && !$('m-composer').hidden) {
+    event.preventDefault();
+    promptEl.focus();
+    return;
+  }
+  if (!$('m-quick').hidden) {
+    let seq = null;
+    if (/^[1-9]$/.test(event.key)) seq = `${event.key}\r`;
+    else if (event.key === 'ArrowUp') seq = '\x1b[A';
+    else if (event.key === 'ArrowDown') seq = '\x1b[B';
+    else if (event.key === 'Enter') seq = '\r';
+    else if (event.key === 'Escape') seq = '\x1b';
+    if (seq !== null) {
+      const target = Array.from($('m-quick-row').querySelectorAll('.m-qbtn'))
+        .find((b) => b.dataset.input === seq);
+      if (target) {
+        event.preventDefault();
+        target.click();
+      }
+    }
+  }
+});
+
 $('m-composer').addEventListener('submit', async (event) => {
   event.preventDefault();
   const text = promptEl.value;
