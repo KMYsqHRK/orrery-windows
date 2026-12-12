@@ -94,9 +94,14 @@ def dialog_excerpt(rows: list[str], max_lines: int = DIALOG_ROWS) -> str:
             continue
         if not below or not dialog("\n".join(below)):
             continue
-        # Don't cut below the question if the question itself sits just above this rule.
+        # Don't cut below the question if the question itself sits just above this rule
+        # and there is no question line below it.
+        below_has_q = any(
+            _QUESTION_LINE.search(line.strip(" │")) and not _OPTION_LINE.match(line.strip(" │"))
+            for line in below
+        )
         above = [line.strip() for line in tail[max(0, i - 3):i] if line.strip()]
-        if any(_QUESTION_LINE.search(line) for line in above):
+        if not below_has_q and any(_QUESTION_LINE.search(line) for line in above):
             continue
         tail = below
         trimmed = True

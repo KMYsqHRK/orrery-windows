@@ -122,6 +122,17 @@ class ScreenStateTest(unittest.TestCase):
         perm = activity.dialog_excerpt(["  old"] * 25 + CLAUDE_PERMISSION + [""])
         self.assertIn("Do you want to proceed?", perm)
         self.assertIn("1. Yes", perm)
+        # Older transcript lines above the dialog's top border are trimmed so the question sits at top.
+        agy_q = [
+            "older output line 1",
+            "older output line 2",
+            RULE,
+            "【テスト質問】この質問文は見えていますか？",
+            "❯ 1. 見えた",
+            "  2. 見切れた",
+            "↑/↓ Navigate · Enter to confirm · Esc to cancel",
+        ]
+        self.assertTrue(activity.dialog_excerpt(agy_q).startswith("【テスト質問】"))
         # A user prompt under its own rule must not be included ahead of the dialog.
         agy_after_prompt = [
             RULE,
@@ -135,6 +146,21 @@ class ScreenStateTest(unittest.TestCase):
             "↑/↓ Navigate · Enter to confirm · Esc to cancel",
         ]
         self.assertTrue(activity.dialog_excerpt(agy_after_prompt).startswith("【確認テスト2】"))
+        # A question just above the dialog rule must not drop the command body below it.
+        perm_after_q = [
+            "● Shall I clean the build first?",
+            RULE,
+            "Bash command",
+            "  rm -rf build",
+            "",
+            "Do you want to proceed?",
+            "❯ 1. Yes",
+            "  2. No",
+            "Esc to cancel",
+        ]
+        perm_excerpt = activity.dialog_excerpt(perm_after_q)
+        self.assertTrue(perm_excerpt.startswith("Bash command"))
+        self.assertIn("rm -rf build", perm_excerpt)
 
 
 class ClaudeActivityTest(unittest.TestCase):
