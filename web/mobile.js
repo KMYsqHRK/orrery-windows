@@ -502,22 +502,27 @@ promptEl.addEventListener('keydown', (event) => {
   }
 });
 
+function activeScroller() {
+  if (activeTab === 'agents') return $('m-agents');
+  if (activeTab === 'mail') return $('m-mail-list');
+  return chatView === 'screen' ? $('m-screen') : $('m-history');
+}
+
 document.addEventListener('keydown', (event) => {
   if (event.isComposing || event.keyCode === 229) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if ($('m-create').open || activeTab !== 'chat') return;
-  const tag = (document.activeElement && document.activeElement.tagName) || '';
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
-      || (document.activeElement && document.activeElement.isContentEditable)) {
+  if ($('m-create').open) return;
+  const ae = document.activeElement;
+  const tag = (ae && ae.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (ae && ae.isContentEditable)) {
     return;
   }
-  if (event.key === '/' && !$('m-composer').hidden) {
+  if (activeTab === 'chat' && event.key === '/' && !$('m-composer').hidden) {
     event.preventDefault();
     promptEl.focus();
     return;
   }
-  if (!$('m-quick').hidden) {
-    const ae = document.activeElement;
+  if (activeTab === 'chat' && !$('m-quick').hidden) {
     const onControl = ae && ae !== document.body && !ae.classList.contains('m-qbtn')
       && typeof ae.matches === 'function' && ae.matches('button, a, summary, [tabindex]');
     if (onControl && (event.key === 'Enter' || event.key === ' ')) return;
@@ -533,8 +538,30 @@ document.addEventListener('keydown', (event) => {
       if (target) {
         event.preventDefault();
         target.click();
+        return;
       }
     }
+  }
+  const scroller = activeScroller();
+  if (!scroller) return;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    scroller.scrollBy({top: 80});
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    scroller.scrollBy({top: -80});
+  } else if (event.key === 'PageDown') {
+    event.preventDefault();
+    scroller.scrollBy({top: Math.max(120, Math.floor(scroller.clientHeight * 0.85))});
+  } else if (event.key === 'PageUp') {
+    event.preventDefault();
+    scroller.scrollBy({top: -Math.max(120, Math.floor(scroller.clientHeight * 0.85))});
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    scroller.scrollTop = 0;
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    scroller.scrollTop = scroller.scrollHeight;
   }
 });
 
