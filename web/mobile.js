@@ -18,6 +18,7 @@ let mailMessages = [];
 const openMail = new Set();
 let historySig = '';
 let screenSig = '';
+let quickSig = '';
 let pinnedBottom = true;
 const openTools = new Set();
 
@@ -177,6 +178,49 @@ function renderAgents() {
   }
 }
 
+function detectOptionNumbers(text) {
+  if (!text) return [1, 2, 3];
+  const nums = new Set();
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/^[\s│]+/, '');
+    const m = /^(?:[❯>]\s*)?([1-9])\.\s/.exec(line);
+    if (m) nums.add(Number(m[1]));
+  }
+  if (!nums.size) return [1, 2, 3];
+  const max = Math.max(2, Math.max(...nums));
+  return Array.from({length: max}, (_, i) => i + 1);
+}
+
+function renderQuickButtons(attnText) {
+  const nums = detectOptionNumbers(attnText);
+  const sig = nums.join(',');
+  if (sig === quickSig) return;
+  quickSig = sig;
+  const row = $('m-quick-row');
+  const nodes = [el('span', {className: 'm-quick-label', textContent: '判断待ち'})];
+  for (const n of nums) {
+    const btn = el('button', {
+      type: 'button',
+      className: n === 1 ? 'm-qbtn accent' : 'm-qbtn',
+      textContent: String(n),
+    });
+    btn.dataset.input = `${n}\r`;
+    nodes.push(btn);
+  }
+  for (const [label, seq, cls, aria] of [
+    ['↑', '\x1b[A', 'm-qbtn', '上'],
+    ['↓', '\x1b[B', 'm-qbtn', '下'],
+    ['Enter', '\r', 'm-qbtn', ''],
+    ['Esc', '\x1b', 'm-qbtn danger', ''],
+  ]) {
+    const btn = el('button', {type: 'button', className: cls, textContent: label});
+    if (aria) btn.setAttribute('aria-label', aria);
+    btn.dataset.input = seq;
+    nodes.push(btn);
+  }
+  row.replaceChildren(...nodes);
+}
+
 function renderChatHeader() {
   const agent = current();
   if (!agent) {
@@ -205,6 +249,7 @@ function renderChatHeader() {
   const showQuick = running && s === 'attention';
   $('m-quick').hidden = !showQuick;
   const attnText = (agent.attention_text || '').trim();
+  if (showQuick) renderQuickButtons(attnText);
   const showPreview = showQuick && chatView !== 'screen' && Boolean(attnText);
   $('m-attn-preview').hidden = !showPreview;
   if (showPreview) {
@@ -416,17 +461,16 @@ $('m-jump-bottom').addEventListener('click', () => {
 $('m-btn-resume').addEventListener('click', () => { if (selected) startAgent(selected, true); });
 $('m-btn-start').addEventListener('click', () => { if (selected) startAgent(selected, false); });
 
-for (const btn of document.querySelectorAll('.m-qbtn')) {
-  btn.addEventListener('click', async () => {
-    if (!selected) return;
-    try {
-      await api('POST', `/api/agents/${encodeURIComponent(selected)}/input`, {data: btn.dataset.input});
-      setTimeout(() => refresh(), 400);
-    } catch (err) {
-      alert(err.message);
-    }
-  });
-}
+$('m-quick-row').addEventListener('click', async (event) => {
+  const btn = event.target.closest('.m-qbtn');
+  if (!btn || !selected) return;
+  try {
+    await api('POST', `/api/agents/${encodeURIComponent(selected)}/input`, {data: btn.dataset.input});
+    setTimeout(() => refresh(), 400);
+  } catch (err) {
+    alert(err.message);
+  }
+});
 
 $('m-stop-btn').addEventListener('click', async () => {
   if (!selected) return;
