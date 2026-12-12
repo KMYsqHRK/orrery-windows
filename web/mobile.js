@@ -517,6 +517,10 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (!$('m-quick').hidden) {
+    const ae = document.activeElement;
+    const onControl = ae && ae !== document.body && !ae.classList.contains('m-qbtn')
+      && typeof ae.matches === 'function' && ae.matches('button, a, summary, [tabindex]');
+    if (onControl && (event.key === 'Enter' || event.key === ' ')) return;
     let seq = null;
     if (/^[1-9]$/.test(event.key)) seq = `${event.key}\r`;
     else if (event.key === 'ArrowUp') seq = '\x1b[A';
