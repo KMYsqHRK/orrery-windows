@@ -487,6 +487,84 @@ promptEl.addEventListener('input', () => {
   promptEl.style.height = `${Math.min(promptEl.scrollHeight, 110)}px`;
 });
 
+promptEl.addEventListener('keydown', (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    $('m-composer').requestSubmit();
+  } else if (event.key === 'Escape') {
+    if (!promptEl.value) {
+      event.preventDefault();
+      $('m-stop-btn').click();
+    } else {
+      promptEl.blur();
+    }
+  }
+});
+
+function activeScroller() {
+  if (activeTab === 'agents') return $('m-agents');
+  if (activeTab === 'mail') return $('m-mail-list');
+  return chatView === 'screen' ? $('m-screen') : $('m-history');
+}
+
+document.addEventListener('keydown', (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if ($('m-create').open) return;
+  const ae = document.activeElement;
+  const tag = (ae && ae.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (ae && ae.isContentEditable)) {
+    return;
+  }
+  if (activeTab === 'chat' && event.key === '/' && !$('m-composer').hidden) {
+    event.preventDefault();
+    promptEl.focus();
+    return;
+  }
+  if (activeTab === 'chat' && !$('m-quick').hidden) {
+    const onControl = ae && ae !== document.body && !ae.classList.contains('m-qbtn')
+      && typeof ae.matches === 'function' && ae.matches('button, a, summary, [tabindex]');
+    if (onControl && (event.key === 'Enter' || event.key === ' ')) return;
+    let seq = null;
+    if (/^[1-9]$/.test(event.key)) seq = `${event.key}\r`;
+    else if (event.key === 'ArrowUp') seq = '\x1b[A';
+    else if (event.key === 'ArrowDown') seq = '\x1b[B';
+    else if (event.key === 'Enter') seq = '\r';
+    else if (event.key === 'Escape') seq = '\x1b';
+    if (seq !== null) {
+      const target = Array.from($('m-quick-row').querySelectorAll('.m-qbtn'))
+        .find((b) => b.dataset.input === seq);
+      if (target) {
+        event.preventDefault();
+        target.click();
+        return;
+      }
+    }
+  }
+  const scroller = activeScroller();
+  if (!scroller) return;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    scroller.scrollBy({top: 40});
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    scroller.scrollBy({top: -40});
+  } else if (event.key === 'PageDown') {
+    event.preventDefault();
+    scroller.scrollBy({top: Math.max(120, Math.floor(scroller.clientHeight * 0.85))});
+  } else if (event.key === 'PageUp') {
+    event.preventDefault();
+    scroller.scrollBy({top: -Math.max(120, Math.floor(scroller.clientHeight * 0.85))});
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    scroller.scrollTop = 0;
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    scroller.scrollTop = scroller.scrollHeight;
+  }
+});
+
 $('m-composer').addEventListener('submit', async (event) => {
   event.preventDefault();
   const text = promptEl.value;
