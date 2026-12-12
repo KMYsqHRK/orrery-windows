@@ -546,10 +546,10 @@ document.addEventListener('keydown', (event) => {
   if (!scroller) return;
   if (event.key === 'ArrowDown') {
     event.preventDefault();
-    scroller.scrollBy({top: 80});
+    scroller.scrollBy({top: 40});
   } else if (event.key === 'ArrowUp') {
     event.preventDefault();
-    scroller.scrollBy({top: -80});
+    scroller.scrollBy({top: -40});
   } else if (event.key === 'PageDown') {
     event.preventDefault();
     scroller.scrollBy({top: Math.max(120, Math.floor(scroller.clientHeight * 0.85))});
