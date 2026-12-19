@@ -4,8 +4,6 @@
 // so reloading it never stops an agent.
 
 const $ = (id) => document.getElementById(id);
-const LABELS = {claude: 'Claude Code', agy: 'Antigravity', opencode: 'OpenCode'};
-const ENGINE = {claude: 'CLAUDE', agy: 'ANTIGRAVITY', opencode: 'OPENCODE'};
 const ACTIVITY = {
   idle: '待機中', busy: '作業中', attention: 'あなたの判断を待っています', starting: '起動中',
   stopped: '停止', exited: '終了',
@@ -16,11 +14,6 @@ const WAITING = {
   'you typed in this terminal': 'このターミナルに入力があったため、次の待機まで待っています',
   settling: 'まもなく通知します', 'wake limit reached': '1 時間に起こせる回数の上限に達しました',
 };
-// The key each CLI reads the system clipboard's image on. The host runs on
-// this PC, so the agent can read the same clipboard the page pastes from.
-// Claude Code on Windows binds image paste to Alt+V (its Ctrl+V is for WSL
-// and macOS); Antigravity reads the clipboard, image or text, on Ctrl+V.
-const IMAGE_PASTE_KEY = {claude: '\x1bv', agy: '\x16'};
 const XTERM_THEME = {
   background: '#0b0d11', foreground: '#ece5d6', cursor: '#f2b65a', cursorAccent: '#0b0d11',
   selectionBackground: 'rgba(242,182,90,.28)',
@@ -122,6 +115,17 @@ function same(a, b) { return a != null && b != null && a.toLowerCase() === b.toL
 function current() { return state.agents.find((a) => same(a.name, selected)) || null; }
 function agentNamed(name) { return state.agents.find((a) => same(a.name, name)) || null; }
 function stateOf(agent) { return agent.status === 'running' ? agent.activity : agent.status; }
+function adapterList() { return Array.isArray(state.adapters) ? state.adapters : []; }
+function adapterOf(program) { return adapterList().find((a) => a.id === program) || null; }
+function programLabel(program) { const a = adapterOf(program); return (a && a.label) || program; }
+function engineLabel(program) { const a = adapterOf(program); return (a && a.engine_label) || String(program || '').toUpperCase(); }
+function styledChip(program, text) {
+  const chip = el('span', {className: `chip ${program}`, textContent: text});
+  const a = adapterOf(program);
+  if (a && a.chip_color) chip.style.color = a.chip_color;
+  if (a && a.chip_border) chip.style.borderColor = a.chip_border;
+  return chip;
+}
 
 // The host picks each agent's portrait (host/portraits.py): its namesake's
 // from ORRERY's portrait set (licenses in third_party/orrery/CREDITS.md),
@@ -210,7 +214,7 @@ function renderRoster() {
   list.replaceChildren();
   $('empty').hidden = state.agents.length > 0;
   for (const agent of state.agents) {
-    const haystack = `${agent.name} ${LABELS[agent.program] || agent.program} ${agent.model || ''} ${agent.cwd}`.toLowerCase();
+    const haystack = `${agent.name} ${programLabel(agent.program)} ${agent.model || ''} ${agent.cwd}`.toLowerCase();
     if (query && !haystack.includes(query)) continue;
     const s = stateOf(agent);
     const badges = el('span', {className: 'badges'});
@@ -219,7 +223,7 @@ function renderRoster() {
       title: `配送待ち: ${WAITING[agent.waiting] || agent.waiting || '待機中になったら通知します'}`}));
     if (agent.unread) badges.append(el('span', {className: 'badge', textContent: agent.unread, title: '未読メール'}));
     const engineRow = el('span', {className: 'chips-row'},
-      el('span', {className: `chip ${agent.program}`, textContent: ENGINE[agent.program] || agent.program}));
+      styledChip(agent.program, engineLabel(agent.program)));
     if (agent.model) {
       const shortModel = agent.model.split('/').pop() || agent.model;
       engineRow.append(el('span', {className: 'chip', textContent: shortModel, title: agent.model}));
@@ -290,7 +294,7 @@ function renderStage() {
     copyBtn.setAttribute('aria-label', `${agent.name} をコピー`);
   }
   $('stage-meta').textContent = agent
-    ? [LABELS[agent.program] || agent.program, agent.model, ACTIVITY[stateOf(agent)] || stateOf(agent), agent.cwd]
+    ? [programLabel(agent.program), agent.model, ACTIVITY[stateOf(agent)] || stateOf(agent), agent.cwd]
       .filter(Boolean).join(' · ')
     : '';
   const running = agent && agent.status === 'running';
@@ -299,7 +303,8 @@ function renderStage() {
   $('btn-stop').hidden = !running;
   $('btn-remove').hidden = !agent;
   $('composer').hidden = !running;
-  const canHistory = Boolean(agent && (agent.program === 'claude' || agent.program === 'agy'));
+  const adapter = agent ? adapterOf(agent.program) : null;
+  const canHistory = Boolean(adapter && adapter.supports_history);
   $('stage-mode').hidden = !canHistory;
   if (!canHistory && stageMode === 'history') stageMode = 'terminal';
   $('mode-term').classList.toggle('on', stageMode === 'terminal');
@@ -397,13 +402,14 @@ function attach(name) {
   // Before the replay is drawn, anything xterm "types" is its own answers to
   // queries in old output; the live program must not receive those.
   term.onData((data) => { if (view.synced) send(view, {type: 'input', data}); });
-  // xterm.js turns Ctrl+V into ^V, which Claude Code on Windows ignores, so
-  // nothing could be pasted into it. Let the browser paste instead: text
-  // arrives as a (bracketed) paste, an image as the CLI's own paste key.
-  // Antigravity keeps ^V, on which it reads the clipboard itself.
-  term.attachCustomKeyEventHandler((event) => !(
-    agentNamed(name) && agentNamed(name).program === 'claude' && event.code === 'KeyV'
-    && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey));
+  // xterm.js turns Ctrl+V into ^V, which some CLIs on Windows ignore, so let
+  // the browser paste instead when the adapter asks to intercept Ctrl+V.
+  term.attachCustomKeyEventHandler((event) => {
+    const agent = agentNamed(name);
+    const adapter = agent ? adapterOf(agent.program) : null;
+    return !(adapter && adapter.intercept_ctrl_v && event.code === 'KeyV'
+      && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey);
+  });
   holder.addEventListener('paste', (event) => {
     if (!pastedImageOnly(event)) return;
     event.preventDefault();
@@ -465,7 +471,8 @@ function pastedImageOnly(event) {
 // so no mail notice is typed after it).
 function pasteImage(view) {
   const agent = agentNamed(view.name);
-  const key = agent && IMAGE_PASTE_KEY[agent.program];
+  const adapter = agent ? adapterOf(agent.program) : null;
+  const key = adapter && adapter.image_paste_key;
   return Boolean(key) && send(view, {type: 'input', data: key});
 }
 
@@ -616,21 +623,40 @@ window.OrreryWin = Object.freeze({
 
 // State ------------------------------------------------------------------
 
-let lastModels = '';
-function renderModels() {
-  const models = Array.isArray(state.opencode_models) ? state.opencode_models : [];
-  const signature = models.join('\n');
-  if (signature === lastModels) return;
-  lastModels = signature;
-  const list = $('opencode-models');
-  if (!list) return;
-  list.replaceChildren(...models.map((m) => el('option', {value: m})));
+let lastAdaptersSig = '';
+let lastModelsSig = '';
+function renderAdapters() {
+  const list = adapterList();
+  const sig = list.map((a) => `${a.id}:${a.label}`).join('\n');
+  const form = $('create-form');
+  if (form && sig && sig !== lastAdaptersSig) {
+    lastAdaptersSig = sig;
+    const selectEl = form.elements.program;
+    const prev = selectEl.value;
+    selectEl.replaceChildren(...list.map((a) => el('option', {value: a.id, textContent: a.label})));
+    if (prev && list.some((a) => a.id === prev)) selectEl.value = prev;
+  }
+  syncModelField();
 }
 
 function syncModelField() {
   const form = $('create-form');
   const field = $('model-field');
-  if (form && field) field.hidden = form.elements.program.value !== 'opencode';
+  if (!form || !field) return;
+  const adapter = adapterOf(form.elements.program.value);
+  const supported = Boolean(adapter && adapter.supports_model);
+  field.hidden = !supported;
+  if (!supported) return;
+  const input = form.elements.model;
+  if (input) input.placeholder = adapter.model_placeholder || '';
+  const hint = $('model-hint');
+  if (hint) hint.textContent = adapter.model_hint || '';
+  const models = Array.isArray(adapter.models) ? adapter.models : [];
+  const sig = `${adapter.id}\n${models.join('\n')}`;
+  if (sig === lastModelsSig) return;
+  lastModelsSig = sig;
+  const datalist = $('model-options');
+  if (datalist) datalist.replaceChildren(...models.map((m) => el('option', {value: m})));
 }
 
 async function refresh() {
@@ -657,7 +683,7 @@ async function refresh() {
   }
   if (selected && !current()) selected = null;
   if (!selected && state.agents.length) selected = state.agents[0].name;
-  renderModels();
+  renderAdapters();
   renderSummary();
   renderRoster();
   renderStage();

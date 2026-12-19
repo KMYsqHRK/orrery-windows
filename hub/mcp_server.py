@@ -25,6 +25,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from host import adapters  # noqa: E402
 from hub.db import Hub, HubError, IMPORTANCE, check_name  # noqa: E402
 
 _VERSION_FILE = Path(__file__).resolve().parent.parent / "VERSION"
@@ -83,7 +84,7 @@ TOOLS = [
 ]
 
 
-CLI_EXES = frozenset({"agy.exe", "claude.exe", "opencode.exe"})
+CLI_EXES = adapters.all_cli_exes()
 TH32CS_SNAPPROCESS = 0x00000002
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
@@ -195,14 +196,11 @@ def authorize_env_agent(name: str | None, *, pid_lookup=recorded_agent_pid,
 
 
 def program_of(client: str) -> str:
-    client = (client or "").lower()
-    if "claude" in client:
-        return "claude"
-    if any(word in client for word in ("antigravity", "agy", "jetski", "gemini")):
-        return "agy"
-    if "opencode" in client:
-        return "opencode"
-    return re.sub(r"[^a-z0-9]+", "-", client).strip("-")[:20] or "client"
+    matched = adapters.program_for_client(client)
+    if matched is not None:
+        return matched
+    lower = (client or "").lower()
+    return re.sub(r"[^a-z0-9]+", "-", lower).strip("-")[:20] or "client"
 
 
 def format_messages(messages: list[dict]) -> str:

@@ -39,7 +39,7 @@ WINDOWS = Path(__file__).resolve().parent.parent
 REPO = WINDOWS / "third_party" / "orrery"
 sys.path.insert(0, str(WINDOWS))
 from hub.db import HubError  # noqa: E402
-from host import __version__, conversations, folders, portraits, programs  # noqa: E402
+from host import __version__, adapters, folders, portraits, programs  # noqa: E402
 from host.dispatcher import Dispatcher  # noqa: E402
 from host.sessions import Manager  # noqa: E402
 
@@ -306,12 +306,15 @@ async def mobile_index(request):
 async def state(request):
     app = request.app
     agents = [dict(a, portrait=portraits.portrait_stem(a["name"])) for a in app[MANAGER].snapshot()]
+    adapter_meta = [adapter.to_metadata() for adapter in adapters.all_adapters()]
+    opencode_meta = next((m for m in adapter_meta if m["id"] == "opencode"), None)
     return web.json_response(dict(
         version=__version__,
         agents=agents,
         agy_hub=app[SETTINGS].get("agy_hub"),
-        programs={p: programs.find_executable(p) is not None for p in programs.PROGRAMS},
-        opencode_models=programs.opencode_models(),
+        adapters=adapter_meta,
+        programs={m["id"]: m["available"] for m in adapter_meta},
+        opencode_models=opencode_meta["models"] if opencode_meta else [],
         # xterm.js leaves reflow to ConPTY when it knows the Windows build.
         windows_build=sys.getwindowsversion().build if sys.platform == "win32" else None,
         hub_db=str(app[MANAGER].hub.path)))
@@ -441,7 +444,7 @@ async def screen(request):
 
 
 async def history(request):
-    """Structured conversation history from the agent's transcript (Claude Code / Antigravity JSONL)."""
+    """Structured conversation history from the agent's transcript."""
     try:
         agent = request.app[MANAGER].get(request.match_info["name"])
     except KeyError:
@@ -450,21 +453,17 @@ async def history(request):
         limit = int(request.query.get("limit", "80"))
     except ValueError:
         return error("limit must be an integer")
-    if agent.program not in ("claude", "agy"):
+    adapter = adapters.find_adapter(agent.program)
+    if adapter is None or not adapter.supports_history:
         return web.json_response(dict(supported=False, messages=[]))
     if not agent.conversation:
         return web.json_response(dict(supported=True, messages=[]))
-    if agent.program == "claude":
-        transcript = conversations.claude_transcript(agent.conversation)
-        reader = conversations.read_claude_history
-    else:
-        transcript = conversations.agy_transcript(agent.conversation)
-        reader = conversations.read_agy_history
+    transcript = adapter.transcript_path(agent.conversation)
     if transcript is None:
         return web.json_response(dict(supported=True, messages=[]))
     loop = asyncio.get_running_loop()
     messages = await loop.run_in_executor(
-        None, lambda: reader(agent.conversation, limit=limit, path=transcript)
+        None, lambda: adapter.read_history(agent.conversation, limit=limit, path=transcript)
     )
     return web.json_response(dict(supported=True, messages=messages))
 
@@ -661,11 +660,11 @@ async def on_startup(app):
 
 
 async def track_conversations(manager, interval: float = 3.0):
-    """Keep each Antigravity agent's conversation id current (Manager.track_agy)."""
+    """Keep each adapter's conversation ids current (Manager.track_conversations)."""
     loop = asyncio.get_running_loop()
     while True:
         try:
-            await loop.run_in_executor(None, manager.track_agy)
+            await loop.run_in_executor(None, manager.track_conversations)
         except Exception as exc:  # A bad scan must not stop the next one.
             print(f"conversation tracker: {exc!r}", file=sys.stderr, flush=True)
         await asyncio.sleep(interval)

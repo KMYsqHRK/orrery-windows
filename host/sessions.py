@@ -21,7 +21,10 @@ from pathlib import Path
 import pyte
 
 from hub.db import Hub, HubError, check_name
-from host import activity, conversations, programs
+from host import activity, adapters, conversations, programs
+from host.adapters.agy import AMBIGUOUS_ENTER, LATE_REPLIES
+from host.adapters.base import MAX_MODEL_LEN
+from host.adapters.claude import HOOK_GRACE, STUCK_BUSY
 
 REPLAY_CHARS = 400_000
 ENTER_DELAY = 0.5  # Between a submitted prompt and its Enter, as two separate writes.
@@ -46,31 +49,19 @@ def typed(data: str) -> bool:
 # would draw at the wrong place.
 QUERIES = re.compile(r"\x1b\[[?>=]?\d*[nc]|\x1b\[\??u|\x1b\[\??\d*\$p|\x1b\[1[48]t"
                      r"|\x1b\][0-9]+;\?(?:\x07|\x1b\\)", re.DOTALL)
-# Terminal query replies that xterm.js may emit late (e.g. from a background
-# tab) after agy has stopped expecting them, causing literal bytes like
-# "2027;0$y" or "1u" to land in agy's prompt.
-LATE_REPLIES = re.compile(r"\x1b\[\?[0-9;]*\$y|\x1b\[\?[0-9;]*u")
 # ConPTY / Claude Code TUI redraws frequently emit ESC[3J (Erase Scrollback),
 # wiping xterm.js's scrollback buffer so the user cannot scroll up.
 CLEAR_SCROLLBACK = re.compile(r"\x1b\[3J")
-HOOK_GRACE = 15.0  # Claude without any hook by then: fall back to the screen.
-STUCK_BUSY = 30.0  # Claude busy by hook but quiet at its prompt this long: idle.
-MAX_MODEL_LEN = 200
-# When two agy agents in the same folder have Enters within this many seconds
-# of each other for the same new conversation file, treat the match as ambiguous
-# rather than guessing.
-AMBIGUOUS_ENTER = 1.0
 
 
 def clean_model(program: str, model: object) -> str | None:
-    if program != "opencode" or not isinstance(model, str):
+    adapter = adapters.find_adapter(program)
+    if adapter is None:
         return None
-    text = model.strip()
-    if not text:
-        return None
-    if len(text) > MAX_MODEL_LEN:
-        raise HubError(f"model name must be at most {MAX_MODEL_LEN} characters")
-    return text
+    try:
+        return adapter.clean_model(model)
+    except ValueError as exc:
+        raise HubError(str(exc)) from exc
 
 
 def without_queries(data: str) -> str:
@@ -136,6 +127,7 @@ class Session:
 
     def __init__(self, name: str, loop: asyncio.AbstractEventLoop, program: str = "claude"):
         self.name, self.loop, self.program = name, loop, program
+        self.adapter = adapters.find_adapter(program) or adapters.CLAUDE
         self.proc = None
         self.screen = pyte.Screen(120, 30)
         self.stream = pyte.Stream(self.screen)
@@ -233,10 +225,9 @@ class Session:
 
     def viewer_input(self, viewer, data: str) -> None:
         """Input from a browser view: typing from anyone, answers from the owner only."""
-        if self.program == "agy":
-            data = LATE_REPLIES.sub("", data)
-            if not data:
-                return
+        data = self.adapter.filter_viewer_input(data)
+        if not data:
+            return
         if typed(data):
             self.owner = viewer
         elif viewer is not self.owner:
@@ -287,16 +278,17 @@ class Session:
                 self.injecting = False
 
     async def interrupt(self, viewer) -> None:
-        """Send Esc to stop the current turn; OpenCode requires a second Esc while busy."""
+        """Send the adapter's interrupt sequence(s) to stop the current turn."""
         if self.status != "running":
             return
         self.owner = viewer
         seen = activity.screen_state(self.program, self.screen_rows())
-        self.write("\x1b", user=False)
-        if self.program == "opencode" and seen == "busy":
-            await asyncio.sleep(0.15)
-            if self.status == "running":
-                self.write("\x1b", user=False)
+        for seq, delay in self.adapter.interrupt_sequences(seen):
+            if delay > 0:
+                await asyncio.sleep(delay)
+                if self.status != "running":
+                    return
+            self.write(seq, user=False)
 
     def resize(self, rows: int, cols: int) -> None:
         rows, cols = max(5, min(int(rows), 500)), max(20, min(int(cols), 1000))
@@ -323,24 +315,14 @@ class Session:
             return self.activity
         now = time.time() if now is None else now
         seen = activity.screen_state(self.program, self.screen_rows())
-        quiet = now - self.last_output
-        if seen == "dialog":
-            state = "attention"  # A question for the person; never type into it.
-        elif now < self.hold_until or seen == "busy":
-            state = "busy"
-        elif self.program == "claude" and self.hook_state == "busy" and quiet < STUCK_BUSY:
-            # No Stop yet. An interrupted turn sends none, so a long-quiet
-            # prompt counts as idle after STUCK_BUSY seconds.
-            state = "busy"
-        elif (self.program == "claude" and self.hook_state is None
-              and now - (self.started_ts or now) < HOOK_GRACE):
-            state = "starting"  # Give SessionStart its chance before trusting the screen.
-        elif seen == "unclear" and self.hook_state != "idle":
-            # Claude shows neither its busy marker nor its prompt: only a
-            # Stop (or SessionStart) hook may call that idle.
-            state = "busy"
-        else:
-            state = "idle"
+        state = self.adapter.resolve_activity(
+            seen=seen,
+            now=now,
+            hold_until=self.hold_until,
+            last_output=self.last_output,
+            started_ts=self.started_ts,
+            hook_state=self.hook_state,
+        )
         if state == "idle" and self.activity != "idle":
             self.idle_since = now
         elif state != "idle":
@@ -515,58 +497,14 @@ class Manager:
                 agent.conversation = conversation
                 self.save()
 
+    def track_conversations(self) -> None:
+        """Run each adapter's background conversation tracker (blocking)."""
+        for adapter in adapters.all_adapters():
+            adapter.track_conversations(self)
+
     def track_agy(self) -> None:
-        """Give each running Antigravity agent the conversation it just began.
-
-        Blocking (file and SQLite reads): run it in an executor. Each unclaimed
-        conversation file is matched to the running agent in the same folder
-        whose Enter is closest to the file's creation time (within AFTER_ENTER).
-        If two agents have Enters within AMBIGUOUS_ENTER of each other for the
-        same file, the file is left unassigned rather than guessing.
-        """
-        running = [(self.agents[key], s) for key, s in self.sessions.items()
-                   if key in self.agents and s.program == "agy" and s.status == "running"]
-        if not running:
-            return
-        found = conversations.new_agy_conversations(min(s.started_ts or 0 for _, s in running) - 1)
-        claimed = {a.conversation for a in self.agents.values() if a.conversation}
-        times = {cid: when for cid, when, _ in found}
-        current_times = {agent.name.lower(): times.get(agent.conversation or "", 0.0)
-                         for agent, _ in running}
-        workspace_cache: dict[tuple[Path, str], bool | None] = {}
-
-        def workspace_matches(path: Path, cwd: str) -> bool:
-            cache_key = (path, os.path.normcase(cwd))
-            if cache_key not in workspace_cache:
-                workspace_cache[cache_key] = conversations.agy_workspace_is(path, cwd)
-            return bool(workspace_cache[cache_key])
-
-        for cid, when, path in found:  # Oldest first so each file pairs with its own Enter.
-            if cid in claimed:
-                continue
-            candidates: list[tuple[float, Agent]] = []
-            for agent, session in running:
-                key = agent.name.lower()
-                if when <= current_times[key] or when < (session.started_ts or 0) - 1:
-                    continue
-                deltas = [abs(when - enter) for enter in session.enters
-                          if -2 <= when - enter <= conversations.AFTER_ENTER]
-                if not deltas:
-                    continue
-                if workspace_matches(path, agent.cwd):
-                    candidates.append((min(deltas), agent))
-            if not candidates:
-                continue
-            candidates.sort(key=lambda item: item[0])
-            if len(candidates) > 1 and (candidates[1][0] - candidates[0][0]) < AMBIGUOUS_ENTER:
-                names = ", ".join(a.name for _, a in candidates[:2])
-                print(f"conversation tracker: skipped ambiguous {cid} ({names})",
-                      file=sys.stderr, flush=True)
-                continue  # Too close to call between two agents in the same folder.
-            chosen = candidates[0][1]
-            self.loop.call_soon_threadsafe(self.conversation_seen, chosen.name, cid)
-            claimed.add(cid)
-            current_times[chosen.name.lower()] = when
+        """Give each running Antigravity agent the conversation it just began."""
+        adapters.AGY.track_conversations(self)
 
     def stop(self, name: str) -> None:
         session = self.sessions.get(self.get(name).name.lower())
@@ -583,7 +521,7 @@ class Manager:
         for key, agent in self.agents.items():
             session = self.sessions.get(key)
             act = session.activity if session else "stopped"
-            attn_text = (activity.dialog_excerpt(session.screen_rows())
+            attn_text = (activity.dialog_excerpt(session.screen_rows(), program=agent.program)
                          if session and session.status == "running" and act == "attention"
                          else None)
             out.append(dict(asdict(agent),
