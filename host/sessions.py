@@ -456,6 +456,21 @@ class Manager:
         self.save()
         return agent
 
+    def reorder(self, names: list[str]) -> list[str]:
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise HubError("names must be a list of agent names")
+        reordered: dict[str, Agent] = {}
+        for raw in names:
+            key = raw.lower()
+            if key in self.agents and key not in reordered:
+                reordered[key] = self.agents[key]
+        for key, agent in self.agents.items():
+            if key not in reordered:
+                reordered[key] = agent
+        self.agents = reordered
+        self.save()
+        return [agent.name for agent in self.agents.values()]
+
     def remove(self, name: str) -> None:
         agent = self.get(name)
         self.stop(agent.name)
@@ -565,7 +580,7 @@ class Manager:
     def snapshot(self) -> list[dict]:
         unread = {a["name"].lower(): a["unread"] for a in self.hub.agents()}
         out = []
-        for key, agent in sorted(self.agents.items()):
+        for key, agent in self.agents.items():
             session = self.sessions.get(key)
             act = session.activity if session else "stopped"
             attn_text = (activity.dialog_excerpt(session.screen_rows())

@@ -557,6 +557,47 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         self.assertEqual(self.launches[-1][2].get("extra_args"), ["--model", "claude-opus"])
 
+    async def test_reorder_agents_persists_and_copy_buttons_served(self):
+        from host.sessions import Manager
+
+        for name in ("charlie", "alice", "bob"):
+            status, _ = await self.post("/api/agents", dict(name=name, program="claude", cwd=self.tmp.name))
+            self.assertEqual(status, 200)
+
+        async with self.http.get(self.base + "/api/state") as resp:
+            self.assertEqual([a["name"] for a in (await resp.json())["agents"]], ["charlie", "alice", "bob"])
+
+        # Reorder with partial list + duplicate + unknown: omitted agents stay at the tail.
+        status, data = await self.post("/api/agents/reorder", dict(names=["bob", "unknown", "bob", "charlie"]))
+        self.assertEqual(status, 200)
+        self.assertEqual(data["order"], ["bob", "charlie", "alice"])
+
+        async with self.http.get(self.base + "/api/state") as resp:
+            self.assertEqual([a["name"] for a in (await resp.json())["agents"]], ["bob", "charlie", "alice"])
+
+        # Persisted in agents.json across restarts.
+        reloaded = Manager(asyncio.get_running_loop(), hub_db=str(Path(self.tmp.name) / "hub.db"))
+        try:
+            self.assertEqual([a["name"] for a in reloaded.snapshot()], ["bob", "charlie", "alice"])
+        finally:
+            reloaded.hub.close()
+
+        # Validation rejects missing or non-string lists.
+        status, _ = await self.post("/api/agents/reorder", {})
+        self.assertEqual(status, 400)
+        status, _ = await self.post("/api/agents/reorder", dict(names="bob"))
+        self.assertEqual(status, 400)
+        status, _ = await self.post("/api/agents/reorder", dict(names=["bob", 123]))
+        self.assertEqual(status, 400)
+
+        # Copy buttons are present in both desktop and mobile HTML.
+        async with self.http.get(self.base + "/") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("btn-copy-name", await resp.text())
+        async with self.http.get(self.base + "/mobile") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("m-btn-copy-name", await resp.text())
+
     async def read_until(self, ws, needle, timeout=15):
         seen = ""
         deadline = asyncio.get_running_loop().time() + timeout
