@@ -755,6 +755,83 @@ $('btn-remove').addEventListener('click', async () => {
   refresh();
 });
 
+// Mail pane resizer ------------------------------------------------------
+
+const MAIL_WIDTH_KEY = 'orrery-win.mail-width';
+const MAIL_WIDTH_DEFAULT = 300;
+const MAIL_WIDTH_MIN = 200;
+
+function clampMailWidth(px) {
+  const max = Math.max(MAIL_WIDTH_MIN, Math.min(720, window.innerWidth - 270 - 320));
+  return Math.round(Math.min(max, Math.max(MAIL_WIDTH_MIN, px)));
+}
+
+function applyMailWidth(px, persist = false) {
+  const w = clampMailWidth(px);
+  document.documentElement.style.setProperty('--mail-w', `${w}px`);
+  if (persist) localStorage.setItem(MAIL_WIDTH_KEY, String(w));
+  return w;
+}
+
+(() => {
+  const resizer = $('mail-resizer');
+  if (!resizer) return;
+  const saved = Number(localStorage.getItem(MAIL_WIDTH_KEY));
+  if (Number.isFinite(saved) && saved >= MAIL_WIDTH_MIN) applyMailWidth(saved, false);
+
+  let activePointer = null;
+  let startX = 0;
+  let startWidth = MAIL_WIDTH_DEFAULT;
+
+  const stopDrag = () => {
+    if (activePointer === null) return;
+    activePointer = null;
+    resizer.classList.remove('dragging');
+    document.body.classList.remove('resizing');
+  };
+
+  resizer.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    activePointer = event.pointerId;
+    startX = event.clientX;
+    const mailPane = document.querySelector('.pane.mail');
+    startWidth = mailPane ? mailPane.getBoundingClientRect().width : MAIL_WIDTH_DEFAULT;
+    resizer.classList.add('dragging');
+    document.body.classList.add('resizing');
+    try { resizer.setPointerCapture(event.pointerId); } catch (_) {}
+  });
+
+  resizer.addEventListener('pointermove', (event) => {
+    if (event.pointerId !== activePointer) return;
+    applyMailWidth(startWidth + (startX - event.clientX), true);
+  });
+
+  resizer.addEventListener('pointerup', (event) => {
+    if (event.pointerId !== activePointer) return;
+    stopDrag();
+  });
+  resizer.addEventListener('pointercancel', stopDrag);
+
+  resizer.addEventListener('dblclick', () => {
+    localStorage.removeItem(MAIL_WIDTH_KEY);
+    document.documentElement.style.setProperty('--mail-w', `${MAIL_WIDTH_DEFAULT}px`);
+  });
+
+  resizer.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const mailPane = document.querySelector('.pane.mail');
+    const cur = mailPane ? mailPane.getBoundingClientRect().width : MAIL_WIDTH_DEFAULT;
+    applyMailWidth(cur + (event.key === 'ArrowLeft' ? 20 : -20), true);
+  });
+
+  window.addEventListener('resize', () => {
+    const cur = Number(localStorage.getItem(MAIL_WIDTH_KEY));
+    if (Number.isFinite(cur) && cur >= MAIL_WIDTH_MIN) applyMailWidth(cur, false);
+  });
+})();
+
 tick();
 setInterval(tick, 1000);
 refresh();

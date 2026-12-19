@@ -3,6 +3,7 @@
   --theme-accent-rgb:242 182 90;
   --theme-ink-rgb:236 229 214;
   --head-h:49px;
+  --mail-w:300px;
   --bg:#0b0d11;
   --panel:#111419;
   --panel-2:#161a21;
@@ -43,9 +44,14 @@ button,input,select,textarea{font:inherit;color:inherit}
 .clock{font-size:15px;letter-spacing:.06em;color:var(--ink);min-width:72px;text-align:right}
 .notice{color:var(--amber);font-size:12px;display:flex;gap:10px;align-items:center}
 
-.layout{flex:1;display:grid;grid-template-columns:270px 1fr 300px;min-height:0}
+.layout{flex:1;display:grid;grid-template-columns:270px 1fr 6px var(--mail-w);min-height:0}
 .pane{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--hair)}
-.pane:last-child{border-right:0}
+.pane.stage,.pane:last-child{border-right:0}
+.resizer{position:relative;cursor:col-resize;user-select:none;touch-action:none;background:var(--bg)}
+.resizer::after{content:"";position:absolute;top:0;bottom:0;left:50%;width:1px;transform:translateX(-50%);background:var(--hair);transition:background-color .12s,width .12s}
+.resizer:hover::after,.resizer.dragging::after,.resizer:focus-visible::after{width:2px;background:var(--amber)}
+.resizer:focus-visible{outline:none}
+body.resizing{cursor:col-resize;user-select:none}
 .head{height:var(--head-h);flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;
   border-bottom:1px solid var(--hair);color:var(--ink-dim);letter-spacing:.16em;font-size:10px}
 .roster,.mail{background:var(--panel)}
@@ -196,6 +202,7 @@ dialog .field-hint{font-size:10px;color:var(--ink-faint);line-height:1.4}
   .top{flex-wrap:wrap;height:auto;padding:8px 12px;gap:8px}
   .top .sub,.top .clock{display:none}
   .layout{grid-template-columns:1fr;flex:none}
+  .resizer{display:none}
   .pane{border-right:0;border-bottom:1px solid var(--hair)}
   .roster .cards{flex-direction:row;overflow-x:auto;overflow-y:hidden;padding:8px 10px}
   .roster .card{flex:0 0 210px}
