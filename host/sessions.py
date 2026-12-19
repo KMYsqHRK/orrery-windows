@@ -287,13 +287,13 @@ class Session:
                 self.injecting = False
 
     async def interrupt(self, viewer) -> None:
-        """Send Esc to stop the current turn; OpenCode requires a second Esc."""
+        """Send Esc to stop the current turn; OpenCode requires a second Esc while busy."""
         if self.status != "running":
             return
         self.owner = viewer
         seen = activity.screen_state(self.program, self.screen_rows())
         self.write("\x1b", user=False)
-        if self.program == "opencode" and seen != "dialog":
+        if self.program == "opencode" and seen == "busy":
             await asyncio.sleep(0.15)
             if self.status == "running":
                 self.write("\x1b", user=False)

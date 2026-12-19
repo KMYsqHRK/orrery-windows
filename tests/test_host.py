@@ -429,7 +429,7 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200, data)
         await self.post("/api/agents/curie/stop")
 
-        # OpenCode needs double-Esc to interrupt a turn, but single-Esc for a dialog.
+        # OpenCode needs double-Esc while busy, but single-Esc for dialog or idle.
         from host.sessions import Session
         session = Session("curie", asyncio.get_running_loop(), "opencode")
         session.status = "running"
@@ -441,6 +441,11 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
 
         written.clear()
         session.screen_rows = lambda: ["  Permission required", "  Allow once   Reject"]
+        await session.interrupt(object())
+        self.assertEqual(written, ["\x1b"])
+
+        written.clear()
+        session.screen_rows = lambda: ["  ╹" + "▀" * 30, "  …/work  shift+tab agents  ctrl+p commands"]
         await session.interrupt(object())
         self.assertEqual(written, ["\x1b"])
 

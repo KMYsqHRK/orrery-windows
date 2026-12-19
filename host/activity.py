@@ -39,7 +39,11 @@ AGY_BUSY = re.compile(r"esc to cancel", re.IGNORECASE)
 # OpenCode's TUI draws a bottom rule (╹▀▀▀…) and a key-hint footer both on its
 # centered welcome screen and at the bottom of a conversation. While working,
 # the bottom status bar shows "esc interrupt" (or "esc again to interrupt").
-OPENCODE_DIALOG = re.compile(r"Permission required|Allow once|Allow always", re.IGNORECASE)
+# Its permission prompt has both a heading line ("Permission required") and an
+# option line ("Allow once" / "Allow always") near the bottom; requiring both
+# at line start keeps transcript mentions of those words from triggering dialog.
+OPENCODE_DIALOG_TITLE = re.compile(r"^\s*[┃│]?\s*Permission required\b", re.IGNORECASE | re.MULTILINE)
+OPENCODE_DIALOG_ACTION = re.compile(r"^\s*[┃│]?\s*(?:Allow once|Allow always)\b", re.IGNORECASE | re.MULTILINE)
 OPENCODE_BUSY = re.compile(r"esc (?:again to )?interrupt", re.IGNORECASE)
 OPENCODE_RULE = re.compile(r"^\s*╹▀{8,}")
 OPENCODE_FOOTER = re.compile(r"ctrl\+p\s+commands|shift\+tab\s+agents", re.IGNORECASE)
@@ -144,7 +148,7 @@ def screen_state(program: str, rows: list[str]) -> str:
     in how Claude draws itself must not hide a finished turn.
     """
     if program == "opencode":
-        if OPENCODE_DIALOG.search("\n".join(bottom(rows, 12))):
+        if opencode_dialog(rows):
             return "dialog"
         if OPENCODE_BUSY.search("\n".join(bottom(rows, 8))):
             return "busy"
@@ -162,6 +166,12 @@ def screen_state(program: str, rows: list[str]) -> str:
     if CLAUDE_BUSY.search("\n".join(rows)):
         return "busy"
     return "idle" if box else "unclear"
+
+
+def opencode_dialog(rows: list[str]) -> bool:
+    """OpenCode permission prompt near the bottom: both heading and action lines."""
+    tail = "\n".join(bottom(rows, 12))
+    return bool(OPENCODE_DIALOG_TITLE.search(tail) and OPENCODE_DIALOG_ACTION.search(tail))
 
 
 def opencode_prompt(rows: list[str]) -> bool:

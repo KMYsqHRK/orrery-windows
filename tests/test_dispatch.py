@@ -105,6 +105,12 @@ class ScreenStateTest(unittest.TestCase):
         self.assertEqual(activity.screen_state("opencode", OPENCODE_BUSY), "busy")
         self.assertEqual(activity.screen_state("opencode", OPENCODE_BUSY_ESC), "busy")
         self.assertEqual(activity.screen_state("opencode", OPENCODE_PERMISSION), "dialog")
+        boxed_perm = [
+            "  ┃  Permission required",
+            "  ┃  shell: rm -rf tmp",
+            "  ┃  Allow once   Allow always   Reject",
+        ]
+        self.assertEqual(activity.screen_state("opencode", boxed_perm), "dialog")
         self.assertEqual(activity.screen_state("opencode", []), "busy")
 
     def test_opencode_dialog_words_do_not_trigger_other_clis_or_scrollback(self):
@@ -113,12 +119,22 @@ class ScreenStateTest(unittest.TestCase):
         agy_reading_docs = ["  Allow always"] + AGY_IDLE
         self.assertEqual(activity.screen_state("agy", agy_reading_docs), "idle")
         oc_scrollback = (
-            ["  Permission required / Allow always in earlier output"]
+            ["  Permission required", "  Allow once   Allow always   Reject"]
             + [""] * 12
             + ["  ┃  Build · Qwen 2.5 Coder LM Studio", OPENCODE_RULE,
                "  …/work  shift+tab agents  ctrl+p commands"]
         )
         self.assertEqual(activity.screen_state("opencode", oc_scrollback), "idle")
+        # Transcript prose right above the prompt mentioning dialog labels must stay idle.
+        oc_prose = [
+            "  assistant: the dialog shows Allow once / Allow always buttons",
+            "  Mentioning Permission required inline is also not a dialog.",
+            "",
+            "  ┃  Build · Qwen 2.5 Coder LM Studio",
+            OPENCODE_RULE,
+            "  …/work  shift+tab agents  ctrl+p commands",
+        ]
+        self.assertEqual(activity.screen_state("opencode", oc_prose), "idle")
 
     def test_transcript_above_the_input_box_is_not_a_dialog(self):
         # The person's numbered prompt, echoed behind the prompt mark, and the
