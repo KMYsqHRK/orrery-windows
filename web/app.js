@@ -43,6 +43,8 @@ let historySig = '';
 const openHistoryTools = new Set();
 let draggingName = null;
 let reorderPending = false;
+let stateSeq = 0;
+let copiedCard = null;  // {name, until}
 
 const COPY_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg>';
 const CHECK_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>';
@@ -66,7 +68,7 @@ async function copyText(text) {
   return ok;
 }
 
-function flashCopied(btn) {
+function flashCopied(btn, ms = 1200) {
   clearTimeout(btn._copyTimer);
   btn.innerHTML = CHECK_ICON;
   btn.classList.add('copied');
@@ -75,7 +77,7 @@ function flashCopied(btn) {
     btn.innerHTML = COPY_ICON;
     btn.classList.remove('copied');
     btn.title = 'エージェント名をコピー';
-  }, 1200);
+  }, ms);
 }
 
 function makeCopyButton(name) {
@@ -86,9 +88,16 @@ function makeCopyButton(name) {
     ariaLabel: `${name} をコピー`,
   });
   btn.innerHTML = COPY_ICON;
+  if (copiedCard && same(copiedCard.name, name)) {
+    const remaining = copiedCard.until - Date.now();
+    if (remaining > 0) flashCopied(btn, remaining);
+  }
   btn.addEventListener('click', async (event) => {
     event.stopPropagation();
-    if (await copyText(name)) flashCopied(btn);
+    if (await copyText(name)) {
+      copiedCard = {name, until: Date.now() + 1200};
+      flashCopied(btn);
+    }
   });
   return btn;
 }
@@ -165,6 +174,7 @@ function clearDropMarks() {
 
 async function persistOrder(names) {
   reorderPending = true;
+  stateSeq += 1;
   try {
     await api('POST', '/api/agents/reorder', {names});
   } catch (error) {
@@ -625,9 +635,10 @@ function syncModelField() {
 
 async function refresh() {
   if (reorderPending) return;
+  const seq = ++stateSeq;
   try {
     const nextState = await api('GET', '/api/state');
-    if (reorderPending) return;
+    if (reorderPending || seq !== stateSeq) return;
     state = nextState;
   } catch (error) {
     showNotice(`host に接続できません: ${error.message}`);
@@ -782,12 +793,17 @@ function applyMailWidth(px, persist = false) {
   let activePointer = null;
   let startX = 0;
   let startWidth = MAIL_WIDTH_DEFAULT;
+  let lastWidth = null;
 
   const stopDrag = () => {
     if (activePointer === null) return;
     activePointer = null;
     resizer.classList.remove('dragging');
     document.body.classList.remove('resizing');
+    if (lastWidth !== null) {
+      localStorage.setItem(MAIL_WIDTH_KEY, String(lastWidth));
+      lastWidth = null;
+    }
   };
 
   resizer.addEventListener('pointerdown', (event) => {
@@ -797,6 +813,7 @@ function applyMailWidth(px, persist = false) {
     startX = event.clientX;
     const mailPane = document.querySelector('.pane.mail');
     startWidth = mailPane ? mailPane.getBoundingClientRect().width : MAIL_WIDTH_DEFAULT;
+    lastWidth = null;
     resizer.classList.add('dragging');
     document.body.classList.add('resizing');
     try { resizer.setPointerCapture(event.pointerId); } catch (_) {}
@@ -804,7 +821,7 @@ function applyMailWidth(px, persist = false) {
 
   resizer.addEventListener('pointermove', (event) => {
     if (event.pointerId !== activePointer) return;
-    applyMailWidth(startWidth + (startX - event.clientX), true);
+    lastWidth = applyMailWidth(startWidth + (startX - event.clientX), false);
   });
 
   resizer.addEventListener('pointerup', (event) => {

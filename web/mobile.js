@@ -22,6 +22,7 @@ let screenSig = '';
 let quickSig = '';
 let pinnedBottom = true;
 const openTools = new Set();
+let copiedCard = null;  // {name, until}
 
 const COPY_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg>';
 const CHECK_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>';
@@ -45,7 +46,7 @@ async function copyText(text) {
   return ok;
 }
 
-function flashCopied(btn) {
+function flashCopied(btn, ms = 1200) {
   clearTimeout(btn._copyTimer);
   btn.innerHTML = CHECK_ICON;
   btn.classList.add('copied');
@@ -54,7 +55,7 @@ function flashCopied(btn) {
     btn.innerHTML = COPY_ICON;
     btn.classList.remove('copied');
     btn.title = 'エージェント名をコピー';
-  }, 1200);
+  }, ms);
 }
 
 function makeCopyButton(name) {
@@ -65,9 +66,16 @@ function makeCopyButton(name) {
     ariaLabel: `${name} をコピー`,
   });
   btn.innerHTML = COPY_ICON;
+  if (copiedCard && same(copiedCard.name, name)) {
+    const remaining = copiedCard.until - Date.now();
+    if (remaining > 0) flashCopied(btn, remaining);
+  }
   btn.addEventListener('click', async (event) => {
     event.stopPropagation();
-    if (await copyText(name)) flashCopied(btn);
+    if (await copyText(name)) {
+      copiedCard = {name, until: Date.now() + 1200};
+      flashCopied(btn);
+    }
   });
   return btn;
 }
