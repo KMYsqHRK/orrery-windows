@@ -311,6 +311,7 @@ async def state(request):
         agents=agents,
         agy_hub=app[SETTINGS].get("agy_hub"),
         programs={p: programs.find_executable(p) is not None for p in programs.PROGRAMS},
+        opencode_models=programs.opencode_models(),
         # xterm.js leaves reflow to ConPTY when it knows the Windows build.
         windows_build=sys.getwindowsversion().build if sys.platform == "win32" else None,
         hub_db=str(app[MANAGER].hub.path)))
@@ -330,13 +331,15 @@ async def create_agent(request):
     data = await body(request)
     manager = request.app[MANAGER]
     name = str(data.get("name") or "").strip() or unused_name(manager)
+    raw_model = data.get("model")
     try:
         # With start (the default) the agent joins the roster only once its
         # terminal is up; a failed start leaves nothing behind.
         agent = manager.create(name, str(data.get("program", "")), str(data.get("cwd", "")),
                                start=bool(data.get("start", True)), resume=bool(data.get("resume")),
                                rows=int(data.get("rows") or 30), cols=int(data.get("cols") or 120),
-                               extra_args=data.get("extra_args"))
+                               extra_args=data.get("extra_args"),
+                               model=raw_model if isinstance(raw_model, str) else None)
     except (HubError, FileNotFoundError, ValueError) as exc:
         return error(str(exc))
     except OSError as exc:
@@ -488,6 +491,18 @@ async def send_input(request):
     return web.json_response(dict(ok=True))
 
 
+async def interrupt_agent(request):
+    """Stop the current turn over HTTP (used by mobile UI; handles OpenCode double-Esc)."""
+    try:
+        session = request.app[MANAGER].session(request.match_info["name"])
+    except KeyError:
+        return error("no such agent", 404)
+    if session.status != "running":
+        return error("agent is not running", 409)
+    await session.interrupt(session.owner)
+    return web.json_response(dict(ok=True))
+
+
 async def hook(request):
     """Claude hooks (host/hook.py): SessionStart, UserPromptSubmit, Stop."""
     data = await body(request)
@@ -599,8 +614,9 @@ async def terminal(request):
             if data.get("type") == "input" and isinstance(data.get("data"), str):
                 session.viewer_input(queue, data["data"])
             elif data.get("type") == "interrupt":
-                session.owner = queue
-                session.write("\x1b", user=False)  # Esc: both CLIs stop the current turn.
+                submits.add(asyncio.create_task(session.interrupt(queue)))
+                for done in [task for task in submits if task.done()]:
+                    submits.discard(done)
             elif data.get("type") == "submit" and isinstance(data.get("text"), str):
                 submits.add(asyncio.create_task(session.submit(queue, data["text"][:65536])))
                 for done in [task for task in submits if task.done()]:
@@ -686,6 +702,7 @@ def make_app(port: int, hub_db: str | None = None, *, builder=None,
     app.router.add_get("/api/agents/{name}/history", history)
     app.router.add_post("/api/agents/{name}/submit", submit_prompt)
     app.router.add_post("/api/agents/{name}/input", send_input)
+    app.router.add_post("/api/agents/{name}/interrupt", interrupt_agent)
     app.router.add_post("/api/hook", hook)
     app.router.add_get("/api/mail/recent", mail_recent)
     app.router.add_post("/api/agy/register-hub", register_agy)

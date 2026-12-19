@@ -26,7 +26,7 @@
 <main class="layout">
   <aside class="pane roster">
     <div class="head"><span>AGENT</span><button id="new-agent" class="btn accent">+ NEW AGENT</button></div>
-    <div class="filter"><input id="filter" placeholder="filter agent · cli / folder…" autocomplete="off"></div>
+    <div class="filter"><input id="filter" placeholder="filter agent · cli / model / folder…" autocomplete="off"></div>
     <ul id="agents" class="cards"></ul>
     <p id="empty" class="hint" hidden>まだエージェントがいません。<br>+ NEW AGENT から作成してください。</p>
   </aside>
@@ -78,7 +78,13 @@
       <select name="program">
         <option value="claude">Claude Code</option>
         <option value="agy">Antigravity</option>
+        <option value="opencode">OpenCode</option>
       </select>
+    </label>
+    <label id="model-field" hidden>モデル（任意）
+      <input name="model" list="opencode-models" placeholder="空欄なら既定（例: ollama/qwen3:32b）" autocomplete="off">
+      <datalist id="opencode-models"></datalist>
+      <span class="field-hint">provider/model 形式。起動後も端末の Ctrl+X M で変更できます。</span>
     </label>
     <label>作業フォルダ
       <span class="path-row">

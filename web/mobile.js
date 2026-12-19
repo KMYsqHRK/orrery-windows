@@ -1,7 +1,8 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const LABELS = {claude: 'Claude Code', agy: 'Antigravity'};
+const LABELS = {claude: 'Claude Code', agy: 'Antigravity', opencode: 'OpenCode'};
+const PILLS = {claude: 'CLAUDE', agy: 'AGY', opencode: 'OC'};
 const ACTIVITY = {
   idle: '待機中', busy: '作業中', attention: '判断待ち', starting: '起動中',
   stopped: '停止', exited: '終了',
@@ -121,7 +122,7 @@ function attentionSnippet(text) {
   let qi = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
     if (/^[❯>]\s|^\d+\.\s/.test(lines[i])) continue;
-    if (/[?？]\s*$|Do you want|\(y\/n\)/i.test(lines[i])) {
+    if (/[?？]\s*$|Do you want|\(y\/n\)|Permission required/i.test(lines[i])) {
       qi = i;
       break;
     }
@@ -135,23 +136,24 @@ function renderAgents() {
   list.replaceChildren();
   $('m-agents-empty').hidden = state.agents.length > 0;
   for (const agent of state.agents) {
-    const hay = `${agent.name} ${LABELS[agent.program] || ''} ${agent.cwd}`.toLowerCase();
+    const hay = `${agent.name} ${LABELS[agent.program] || ''} ${agent.model || ''} ${agent.cwd}`.toLowerCase();
     if (q && !hay.includes(q)) continue;
     const s = stateOf(agent);
     const running = agent.status === 'running';
     const card = el('li', {
       className: `m-card${same(agent.name, selected) ? ' selected' : ''}${s === 'attention' ? ' attention' : ''}`,
     });
+    const subParts = [agent.model ? (agent.model.split('/').pop() || agent.model) : '', folderName(agent.cwd)].filter(Boolean);
     const top = el('div', {className: 'm-card-top'},
       face(agent),
       el('div', {className: 'm-card-info'},
         el('div', {className: 'm-card-name'},
           el('span', {textContent: agent.name}),
-          el('span', {className: `m-pill ${agent.program}`, textContent: agent.program === 'claude' ? 'CLAUDE' : 'AGY'}),
+          el('span', {className: `m-pill ${agent.program}`, textContent: PILLS[agent.program] || agent.program.toUpperCase()}),
           s === 'attention' ? el('span', {className: 'm-pill attn', textContent: '要確認'}) : null,
           agent.unread ? el('span', {className: 'm-badge', textContent: String(agent.unread)}) : null,
         ),
-        el('div', {className: 'm-card-sub', textContent: folderName(agent.cwd)}),
+        el('div', {className: 'm-card-sub', textContent: subParts.join(' · ')}),
       ),
     );
     const foot = el('div', {className: 'm-card-foot'},
@@ -391,6 +393,23 @@ function renderMail() {
   }
 }
 
+let lastModels = '';
+function renderModels() {
+  const models = Array.isArray(state.opencode_models) ? state.opencode_models : [];
+  const sig = models.join('\n');
+  if (sig === lastModels) return;
+  lastModels = sig;
+  const list = $('m-opencode-models');
+  if (!list) return;
+  list.replaceChildren(...models.map((m) => el('option', {value: m})));
+}
+
+function syncModelField() {
+  const form = $('m-create-form');
+  const field = $('m-model-field');
+  if (form && field) field.hidden = form.elements.program.value !== 'opencode';
+}
+
 async function refresh() {
   try {
     state = await api('GET', '/api/state');
@@ -399,6 +418,7 @@ async function refresh() {
   }
   if (selected && !current()) selected = null;
   if (!selected && state.agents.length) selected = state.agents[0].name;
+  renderModels();
   renderSummary();
   renderAgents();
   renderChatHeader();
@@ -475,7 +495,7 @@ $('m-quick-row').addEventListener('click', async (event) => {
 $('m-stop-btn').addEventListener('click', async () => {
   if (!selected) return;
   try {
-    await api('POST', `/api/agents/${encodeURIComponent(selected)}/input`, {data: '\x1b'});
+    await api('POST', `/api/agents/${encodeURIComponent(selected)}/interrupt`);
   } catch (err) {
     alert(err.message);
   }
@@ -586,8 +606,11 @@ $('m-composer').addEventListener('submit', async (event) => {
 
 $('m-new-btn').addEventListener('click', () => {
   $('m-create-error').hidden = true;
+  syncModelField();
   $('m-create').showModal();
 });
+
+$('m-create-form').elements.program.addEventListener('change', syncModelField);
 
 $('m-create-form').addEventListener('submit', async (event) => {
   if (event.submitter && event.submitter.value === 'cancel') return;
@@ -598,6 +621,7 @@ $('m-create-form').addEventListener('submit', async (event) => {
       name: form.get('name').trim(),
       program: form.get('program'),
       cwd: form.get('cwd').trim(),
+      model: (form.get('model') || '').trim(),
       resume: form.get('resume') === 'on',
       start: true,
       rows: 30,
@@ -605,6 +629,7 @@ $('m-create-form').addEventListener('submit', async (event) => {
     });
     $('m-create').close();
     event.target.reset();
+    syncModelField();
     selectAgent(created.name, true);
     await refresh();
   } catch (err) {

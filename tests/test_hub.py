@@ -249,6 +249,13 @@ class McpServerTest(unittest.TestCase):
         self.assertFalse(mcp_server.authorize_env_agent(
             None, pid_lookup=lambda n: 100, ancestor_lookup=lambda: 100))
 
+    def test_opencode_client_program(self):
+        proc = self.start("--agent", "curie")
+        self.init(proc, client="OpenCode")
+        text, failed = self.tool(proc, "list_agents")
+        self.assertFalse(failed)
+        self.assertIn("curie (you) · opencode", text)
+
 
 if __name__ == "__main__":
     unittest.main()

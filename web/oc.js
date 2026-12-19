@@ -21,6 +21,7 @@
   const PROVIDER = {
     claude: {asset: 'anthropic', label: 'Claude', engine: 'Claude Code'},
     agy: {asset: 'google', label: 'Gemini', engine: 'Antigravity'},
+    opencode: {asset: null, label: 'OpenCode', engine: 'OpenCode', compact: 'OC'},
   };
   // The cockpit's act_state words: 'work' spins the amber arc, 'ask' raises
   // the "someone is waiting on you" glyph.
@@ -42,7 +43,7 @@
       running,
       act_state: running ? (ACT_STATE[activity] || 'idle') : 'idle',
       program: provider ? provider.engine : agent.program,
-      model: provider ? provider.engine : agent.program,
+      model: agent.model || (provider ? provider.engine : agent.program),
       // The planetarium prints a role under each name; the working folder
       // is what tells two Windows agents apart.
       annot: {role: folder(agent.cwd)},
@@ -59,9 +60,10 @@
     const program = agent && agent.windows ? agent.windows.program : '';
     const provider = PROVIDER[program] || null;
     const text = provider ? provider.engine : String((agent && agent.program) || 'agent');
+    const compactText = (provider && provider.compact) || Array.from(text).slice(0, 2).join('').toUpperCase();
     return {
-      provider: provider && {asset: provider.asset, label: provider.label},
-      text, compactText: Array.from(text).slice(0, 2).join('').toUpperCase(), cls: '', local: false,
+      provider: provider && provider.asset ? {asset: provider.asset, label: provider.label} : null,
+      text, compactText, cls: '', local: false,
     };
   }
 

@@ -19,6 +19,7 @@
   --bad:#d9735f;
   --eng-claude:#5fb3a3;
   --eng-google:#6f9bd1;
+  --eng-opencode:#b58be0;
   --mono:'IBM Plex Mono',ui-monospace,monospace;
   --serif:'Fraunces',Georgia,serif;
   /* bridge/orrery_view.css writes its node captions in this face, as cockpit.html defines it. */
@@ -83,6 +84,7 @@ button,input,select,textarea{font:inherit;color:inherit}
   max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chip.claude{color:var(--eng-claude);border-color:rgb(95 179 163 / .45)}
 .chip.agy{color:var(--eng-google);border-color:rgb(111 155 209 / .45)}
+.chip.opencode{color:var(--eng-opencode);border-color:rgb(181 139 224 / .45)}
 .line{grid-column:1 / -1;display:flex;align-items:center;gap:6px;color:var(--ink-dim);font-size:11px;margin-top:4px;min-width:0}
 .line .text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .badges{position:absolute;top:12px;right:12px;display:flex;gap:4px;align-items:center}
@@ -170,6 +172,7 @@ dialog input:not([type=checkbox]),dialog select{background:var(--panel-2);border
 dialog .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
 dialog .path-row{display:flex;gap:6px}
 dialog .path-row input{flex:1;min-width:0}
+dialog .field-hint{font-size:10px;color:var(--ink-faint);line-height:1.4}
 .error{color:var(--bad);font-size:12px;white-space:pre-wrap}
 
 /* Mobile / narrow viewport ---------------------------------------------- */

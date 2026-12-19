@@ -24,6 +24,7 @@
 
 - **Claude Code**（`claude`）
 - **Antigravity CLI**（`agy`）
+- **OpenCode**（`opencode` — Ollama・LM Studio などのローカルモデルを含む各種プロバイダに対応）
 
 ## 使い方
 
@@ -37,11 +38,11 @@ start.cmd
 
 必要な Python パッケージが自動でインストールされ、ブラウザで `http://127.0.0.1:8791/` が開きます。
 
-1. 画面の **NEW AGENT** から CLI（Claude Code / Antigravity）と作業フォルダを選びます（名前を空にすると自動で付きます）。
-2. Antigravity を使う場合は、画面上部に表示される **REGISTER** を押して MCP を登録します（Claude Code は起動時に自動で繋がります）。
+1. 画面の **NEW AGENT** から CLI（Claude Code / Antigravity / OpenCode）と作業フォルダを選びます（名前を空にすると自動で付きます）。OpenCode を選ぶと、任意で初期モデル（`provider/model` 形式。`~/.config/opencode/opencode.json` / `opencode.jsonc` の設定が候補に出ます）も指定でき、起動後も端末の `Ctrl+X M` で切り替えられます。
+2. Antigravity を使う場合は、画面上部に表示される **REGISTER** を押して MCP を登録します（Claude Code と OpenCode は起動時に自動で繋がります。OpenCode は `--standalone --session <id>` と `OPENCODE_CONFIG_CONTENT` でエージェントごとに独立サーバー・固有セッション・`orrery-hub` MCP と許可ルールを注入するため、既存の `opencode.json` 設定を壊さず全体登録も不要です）。
 3. ツール呼び出しの確認を省きたい場合、Antigravity は `~/.gemini/antigravity-cli/settings.json` の `permissions.allow` に `mcp(orrery-hub/*)` を追加してください。
 
-- **終了と再開**：host のウィンドウを閉じると起動中のエージェントも終了します。次回起動時に **RESUME** で元の会話から再開できます。
+- **終了と再開**：host のウィンドウを閉じると起動中のエージェントも終了します。次回起動時に **RESUME** で元の会話から再開できます（OpenCode の TUI 内で `/new` 等により別セッションへ切り替えた場合、RESUME は起動時の会話 ID を開き直します）。
 - **手動起動・オプション**：`pip install -r requirements.txt` のあと `python host\server.py --open` でも起動できます。ポートは `--port`（または環境変数 `ORRERY_WIN_PORT`）で変更できます。
 - **Tailscale 経由のリモート／モバイル接続（任意）**：既定では `127.0.0.1` のみ受け付けます。同じ Tailscale ネットワーク上のスマホ等から接続したい場合は `start.cmd --tailscale`（または環境変数 `ORRERY_WIN_TAILSCALE=1`）で起動してください。
   - 自動でこの PC の Tailscale IPv4 と MagicDNS 名を許可リストへ追加し、`127.0.0.1` と Tailscale IPv4 で待ち受けます（IPv6 `fd7a:...` は対象外のため、**IPv4 または MagicDNS 名**で接続してください。Tailscale 未起動時は警告を出してローカルのみで起動します）。
@@ -55,7 +56,7 @@ start.cmd
 
 - **OS**：Windows（ConPTY 対応）
 - **Python**：3.11 以上（使用する Python を指定したい場合は環境変数 `ORRERY_PYTHON`）
-- **対象 CLI**（いずれか）：Claude Code / Antigravity CLI（`agy`）
+- **対象 CLI**（いずれか）：Claude Code / Antigravity CLI（`agy`） / OpenCode（`opencode`）
 - **Python パッケージ**（[requirements.txt](requirements.txt)）：`aiohttp`、`pywinpty`、`pyte`
 
 ## 貢献

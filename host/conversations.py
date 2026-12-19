@@ -22,10 +22,13 @@ import re
 import sqlite3
 import threading
 import urllib.parse
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CONVERSATION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z", re.I)
+UUID_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z", re.I)
+OPENCODE_ID = re.compile(r"ses_[A-Za-z0-9_-]{8,64}\Z")
+CONVERSATION_ID = UUID_ID
 AFTER_ENTER = 30.0  # An agy conversation file appears within this many seconds of its first Enter.
 MAX_HISTORY_TEXT = 20_000
 MAX_TAIL_BYTES = 4 * 1024 * 1024
@@ -50,8 +53,28 @@ _TRANSCRIPT_PATHS: dict[str, Path] = {}
 _HISTORY_CACHE: dict[Path, _HistoryCache] = {}
 
 
-def valid(conversation: object) -> bool:
-    return isinstance(conversation, str) and bool(CONVERSATION_ID.match(conversation))
+def valid_uuid(conversation: object) -> bool:
+    return isinstance(conversation, str) and bool(UUID_ID.match(conversation))
+
+
+def valid_opencode(conversation: object) -> bool:
+    return isinstance(conversation, str) and bool(OPENCODE_ID.match(conversation))
+
+
+def valid(conversation: object, program: str | None = None) -> bool:
+    if program == "opencode":
+        return valid_opencode(conversation)
+    if program in ("claude", "agy"):
+        return valid_uuid(conversation)
+    return valid_uuid(conversation) or valid_opencode(conversation)
+
+
+def normalize(conversation: str) -> str:
+    return conversation.lower() if valid_uuid(conversation) else conversation
+
+
+def new_opencode_id() -> str:
+    return "ses_" + uuid.uuid4().hex[:24]
 
 
 def claude_projects() -> Path:
@@ -61,7 +84,7 @@ def claude_projects() -> Path:
 
 def claude_transcript(session_id: str) -> Path | None:
     """Return the JSONL transcript file for a Claude Code session id, if any."""
-    if not valid(session_id):
+    if not valid_uuid(session_id):
         return None
     key = session_id.lower()
     with _CACHE_LOCK:
@@ -292,7 +315,7 @@ def agy_brain() -> Path:
 
 def agy_transcript(conversation_id: str) -> Path | None:
     """Return the JSONL transcript file for an Antigravity CLI conversation id, if any."""
-    if not valid(conversation_id):
+    if not valid_uuid(conversation_id):
         return None
     path = agy_brain() / conversation_id.lower() / ".system_generated" / "logs" / "transcript.jsonl"
     return path if path.is_file() else None
@@ -324,7 +347,7 @@ def new_agy_conversations(since: float) -> list[tuple[str, float, Path]]:
     except OSError:
         return []
     for path in paths:
-        if not valid(path.stem):
+        if not valid_uuid(path.stem):
             continue
         try:
             when = created(path)

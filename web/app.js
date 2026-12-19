@@ -4,8 +4,8 @@
 // so reloading it never stops an agent.
 
 const $ = (id) => document.getElementById(id);
-const LABELS = {claude: 'Claude Code', agy: 'Antigravity'};
-const ENGINE = {claude: 'CLAUDE', agy: 'ANTIGRAVITY'};
+const LABELS = {claude: 'Claude Code', agy: 'Antigravity', opencode: 'OpenCode'};
+const ENGINE = {claude: 'CLAUDE', agy: 'ANTIGRAVITY', opencode: 'OPENCODE'};
 const ACTIVITY = {
   idle: '待機中', busy: '作業中', attention: 'あなたの判断を待っています', starting: '起動中',
   stopped: '停止', exited: '終了',
@@ -112,7 +112,7 @@ function renderRoster() {
   list.replaceChildren();
   $('empty').hidden = state.agents.length > 0;
   for (const agent of state.agents) {
-    const haystack = `${agent.name} ${LABELS[agent.program]} ${agent.cwd}`.toLowerCase();
+    const haystack = `${agent.name} ${LABELS[agent.program] || agent.program} ${agent.model || ''} ${agent.cwd}`.toLowerCase();
     if (query && !haystack.includes(query)) continue;
     const s = stateOf(agent);
     const badges = el('span', {className: 'badges'});
@@ -120,11 +120,16 @@ function renderRoster() {
     if (agent.queued) badges.append(el('span', {className: 'tag', textContent: `✉ ${agent.queued}`,
       title: `配送待ち: ${WAITING[agent.waiting] || agent.waiting || '待機中になったら通知します'}`}));
     if (agent.unread) badges.append(el('span', {className: 'badge', textContent: agent.unread, title: '未読メール'}));
+    const engineRow = el('span', {className: 'chips-row'},
+      el('span', {className: `chip ${agent.program}`, textContent: ENGINE[agent.program] || agent.program}));
+    if (agent.model) {
+      const shortModel = agent.model.split('/').pop() || agent.model;
+      engineRow.append(el('span', {className: 'chip', textContent: shortModel, title: agent.model}));
+    }
     const card = el('li', {className: `card${same(agent.name, selected) ? ' selected' : ''}${s === 'attention' ? ' attention' : ''}`},
       face(agent.name),
       el('span', {className: 'cname', textContent: agent.name}),
-      el('span', {className: 'chips-row'},
-        el('span', {className: `chip ${agent.program}`, textContent: ENGINE[agent.program]})),
+      engineRow,
       el('span', {className: 'chips-row'},
         el('span', {className: 'chip', textContent: folderName(agent.cwd), title: agent.cwd})),
       el('span', {className: 'line'}, el('span', {className: `dot ${s}`}),
@@ -138,7 +143,10 @@ function renderRoster() {
 function renderStage() {
   const agent = current();
   $('stage-title').textContent = agent ? agent.name : '—';
-  $('stage-meta').textContent = agent ? `${LABELS[agent.program]} · ${ACTIVITY[stateOf(agent)] || stateOf(agent)} · ${agent.cwd}` : '';
+  $('stage-meta').textContent = agent
+    ? [LABELS[agent.program] || agent.program, agent.model, ACTIVITY[stateOf(agent)] || stateOf(agent), agent.cwd]
+      .filter(Boolean).join(' · ')
+    : '';
   const running = agent && agent.status === 'running';
   $('btn-start').hidden = !agent || running;
   $('btn-resume').hidden = !agent || running;
@@ -462,6 +470,23 @@ window.OrreryWin = Object.freeze({
 
 // State ------------------------------------------------------------------
 
+let lastModels = '';
+function renderModels() {
+  const models = Array.isArray(state.opencode_models) ? state.opencode_models : [];
+  const signature = models.join('\n');
+  if (signature === lastModels) return;
+  lastModels = signature;
+  const list = $('opencode-models');
+  if (!list) return;
+  list.replaceChildren(...models.map((m) => el('option', {value: m})));
+}
+
+function syncModelField() {
+  const form = $('create-form');
+  const field = $('model-field');
+  if (form && field) field.hidden = form.elements.program.value !== 'opencode';
+}
+
 async function refresh() {
   try {
     state = await api('GET', '/api/state');
@@ -482,6 +507,7 @@ async function refresh() {
   }
   if (selected && !current()) selected = null;
   if (!selected && state.agents.length) selected = state.agents[0].name;
+  renderModels();
   renderSummary();
   renderRoster();
   renderStage();
@@ -508,8 +534,11 @@ $('filter').addEventListener('input', renderRoster);
 
 $('new-agent').addEventListener('click', () => {
   $('create-error').hidden = true;
+  syncModelField();
   $('create').showModal();
 });
+
+$('create-form').elements.program.addEventListener('change', syncModelField);
 
 $('create-form').addEventListener('submit', async (event) => {
   if (event.submitter && event.submitter.value === 'cancel') return;
@@ -519,10 +548,12 @@ $('create-form').addEventListener('submit', async (event) => {
     // A blank name is fine: the host then picks a scientist's name.
     const created = await api('POST', '/api/agents', {
       name: form.get('name').trim(), program: form.get('program'), cwd: form.get('cwd').trim(),
+      model: (form.get('model') || '').trim(),
       resume: form.get('resume') === 'on', start: true, ...size(),
     });
     $('create').close();
     event.target.reset();
+    syncModelField();
     selected = created.name;
     await refresh();
   } catch (error) {

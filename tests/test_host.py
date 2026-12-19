@@ -403,6 +403,46 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 400)
         status, data = await self.post("/api/agents", dict(name="a", program="claude", cwd="relative"))
         self.assertEqual(status, 400)
+        status, data = await self.post("/api/agents", dict(
+            name="a", program="opencode", cwd=self.tmp.name, model="x" * 201))
+        self.assertEqual(status, 400)
+
+    async def test_opencode_agent_persists_model_and_interrupt(self):
+        status, data = await self.post("/api/agents", dict(
+            name="curie", program="opencode", cwd=self.tmp.name, model="ollama/qwen3:32b", start=True))
+        self.assertEqual(status, 200, data)
+        self.assertEqual(self.launches[0][:2], ("opencode", "curie"))
+        self.assertEqual(self.launches[0][2]["model"], "ollama/qwen3:32b")
+
+        async with self.http.get(self.base + "/api/state") as response:
+            state = await response.json()
+        self.assertIn("opencode", state["programs"])
+        self.assertIsInstance(state["opencode_models"], list)
+        (agent,) = state["agents"]
+        self.assertEqual((agent["program"], agent["model"]), ("opencode", "ollama/qwen3:32b"))
+
+        roster = json.loads((Path(self.tmp.name) / "agents.json").read_text(encoding="utf-8"))
+        self.assertEqual(roster[0]["model"], "ollama/qwen3:32b")
+
+        # HTTP /interrupt works for running agents (used by mobile UI).
+        status, data = await self.post("/api/agents/curie/interrupt")
+        self.assertEqual(status, 200, data)
+        await self.post("/api/agents/curie/stop")
+
+        # OpenCode needs double-Esc to interrupt a turn, but single-Esc for a dialog.
+        from host.sessions import Session
+        session = Session("curie", asyncio.get_running_loop(), "opencode")
+        session.status = "running"
+        written = []
+        session.write = lambda d, user=True: written.append(d)
+        session.screen_rows = lambda: ["  esc interrupt"]
+        await session.interrupt(object())
+        self.assertEqual(written, ["\x1b", "\x1b"])
+
+        written.clear()
+        session.screen_rows = lambda: ["  Permission required", "  Allow once   Reject"]
+        await session.interrupt(object())
+        self.assertEqual(written, ["\x1b"])
 
     async def test_failed_start_leaves_no_agent(self):
         """A CLI that cannot start: an error, and the name stays free for another try."""
