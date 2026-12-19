@@ -24,7 +24,8 @@ MCP_SERVER = WINDOWS / "hub" / "mcp_server.py"
 HOOK = Path(__file__).resolve().parent / "hook.py"
 HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
 MCP_NAME = "orrery-hub"
-PROGRAMS = ("claude", "agy")
+PROGRAMS = ("claude", "agy", "opencode")
+EXE_ENV = {"claude": "ORRERY_CLAUDE", "agy": "ORRERY_AGY", "opencode": "ORRERY_OPENCODE"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -61,7 +62,7 @@ def resolve_launcher(path: str) -> str:
 
 
 def find_executable(program: str) -> str | None:
-    override = os.environ.get({"claude": "ORRERY_CLAUDE", "agy": "ORRERY_AGY"}[program])
+    override = os.environ.get(EXE_ENV[program])
     if override:
         return override if Path(override).is_file() else None
     found = shutil.which(program)
@@ -96,8 +97,136 @@ class Launch:
     conversation: str | None = None  # The conversation this run opens, when known up front.
 
 
+def _parse_jsonc(text: str) -> dict | None:
+    """Best-effort JSON/JSONC parser for reading user OpenCode config files."""
+    cleaned = re.sub(
+        r'"(?:\\.|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/',
+        lambda m: m.group(0) if m.group(0).startswith('"') else "",
+        text,
+    )
+    cleaned = re.sub(
+        r'"(?:\\.|[^"\\])*"|,(\s*[}\]])',
+        lambda m: m.group(0) if m.group(0).startswith('"') else m.group(1),
+        cleaned,
+    )
+    try:
+        data = json.loads(cleaned)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+_MODELS_CACHE: tuple[tuple, list[str]] | None = None
+
+
+def opencode_models() -> list[str]:
+    """Configured provider/model entries found in OpenCode's user config files.
+
+    Read directly from disk (no CLI spawn) and cached by file mtimes and
+    relevant env vars, so local providers such as Ollama or LM Studio show up
+    as suggestions in the NEW AGENT dialog immediately without re-parsing on
+    every poll.
+    """
+    global _MODELS_CACHE
+    candidates: list[Path] = []
+    explicit = os.environ.get("OPENCODE_CONFIG")
+    if explicit:
+        candidates.append(Path(explicit).expanduser())
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    config_dirs = ([Path(xdg).expanduser() / "opencode"] if xdg else []) + [
+        Path.home() / ".config" / "opencode",
+    ]
+    for directory in config_dirs:
+        candidates.append(directory / "opencode.jsonc")
+        candidates.append(directory / "opencode.json")
+
+    inline = os.environ.get("OPENCODE_CONFIG_CONTENT") or ""
+    stamps = []
+    for path in candidates:
+        try:
+            st = path.stat()
+            stamps.append((str(path), st.st_mtime_ns, st.st_size))
+        except OSError:
+            stamps.append((str(path), None, None))
+    key = (tuple(stamps), inline)
+    if _MODELS_CACHE is not None and _MODELS_CACHE[0] == key:
+        return list(_MODELS_CACHE[1])
+
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def add(value: str) -> None:
+        value = value.strip()
+        if value and value not in seen:
+            seen.add(value)
+            found.append(value)
+
+    def collect(data: dict | None) -> None:
+        if not isinstance(data, dict):
+            return
+        default_model = data.get("model")
+        if isinstance(default_model, str):
+            add(default_model)
+        elif isinstance(default_model, dict):
+            pid, mid = default_model.get("providerID"), default_model.get("model")
+            if isinstance(pid, str) and isinstance(mid, str) and pid and mid:
+                add(f"{pid}/{mid}")
+        for section in ("providers", "provider"):
+            providers = data.get(section)
+            if not isinstance(providers, dict):
+                continue
+            for pid, pcfg in providers.items():
+                models = pcfg.get("models") if isinstance(pcfg, dict) else None
+                if isinstance(models, dict):
+                    for mid in models:
+                        if isinstance(mid, str) and mid:
+                            add(f"{pid}/{mid}")
+
+    for path in candidates:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        collect(_parse_jsonc(text))
+    if inline:
+        collect(_parse_jsonc(inline))
+    _MODELS_CACHE = (key, found)
+    return list(found)
+
+
+def _opencode_config_content(existing: str | None, server_args: list[str], model: str | None) -> str:
+    """Build OPENCODE_CONFIG_CONTENT, preserving any user-supplied inline config."""
+    config: dict = {}
+    if existing:
+        parsed = _parse_jsonc(existing)
+        if isinstance(parsed, dict):
+            config = parsed
+    mcp = config.get("mcp")
+    if not isinstance(mcp, dict):
+        mcp = {}
+        config["mcp"] = mcp
+    servers = mcp.get("servers")
+    if not isinstance(servers, dict):
+        servers = {}
+        mcp["servers"] = servers
+    servers[MCP_NAME] = {
+        "type": "local",
+        "command": [sys.executable, *server_args],
+    }
+    rule = {"action": f"{MCP_NAME}_*", "resource": "*", "effect": "allow"}
+    permissions = config.get("permissions")
+    if isinstance(permissions, list):
+        if rule not in permissions:
+            permissions.append(rule)
+    else:
+        config["permissions"] = [rule]
+    if model:
+        config["model"] = model
+    return json.dumps(config, ensure_ascii=False)
+
+
 def build(program: str, name: str, *, resume: bool = False, conversation: str | None = None,
-          hub_db: str | None = None, host_url: str | None = None,
+          model: str | None = None, hub_db: str | None = None, host_url: str | None = None,
           host_token: str | None = None,
           extra_args: list[str] | None = None) -> Launch:
     """The command line for one agent.
@@ -111,7 +240,7 @@ def build(program: str, name: str, *, resume: bool = False, conversation: str | 
         raise ValueError(f"unsupported program {program!r}")
     exe = find_executable(program)
     if exe is None:
-        raise FileNotFoundError(f"{program} was not found (set ORRERY_{program.upper()} to its path)")
+        raise FileNotFoundError(f"{program} was not found (set {EXE_ENV[program]} to its path)")
     folder = state_dir() / "agents" / name
     folder.mkdir(parents=True, exist_ok=True)
     env = clean_environment(dict(os.environ))
@@ -145,15 +274,23 @@ def build(program: str, name: str, *, resume: bool = False, conversation: str | 
         else:
             # Claude saves nothing until the first prompt, so an id that was
             # never used is simply given again.
-            if not (resume and conversations.valid(conversation)):
+            if not (resume and conversations.valid_uuid(conversation)):
                 conversation = str(uuid.uuid4())
             argv += ["--session-id", conversation]
+    elif program == "opencode":
+        # --standalone gives each agent a private server so per-agent MCP
+        # identity (ORRERY_AGENT / --agent) and model overrides never collide.
+        if not (resume and conversations.valid_opencode(conversation)):
+            conversation = conversations.new_opencode_id()
+        argv = [exe, "--standalone", "--session", conversation]
+        env["OPENCODE_CONFIG_CONTENT"] = _opencode_config_content(
+            env.get("OPENCODE_CONFIG_CONTENT"), server_args, model or None)
     else:
         settings = folder / "agy-settings.json"
         settings.write_text(json.dumps({"permissions": {"allow": [f"mcp({MCP_NAME}/*)"]}}),
                             encoding="utf-8")
         argv = [exe, "--settings", str(settings)]
-        if resume and conversations.valid(conversation):
+        if resume and conversations.valid_uuid(conversation):
             argv += ["--conversation", conversation]
         else:
             conversation = None  # Found once its file appears (Manager.track_agy).

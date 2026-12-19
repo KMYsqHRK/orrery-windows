@@ -13,7 +13,7 @@ same mark ("> 1. fix the scroll" reads like the option "❯ 1. Yes") and the
 agent's words ("Do you want to…"). Without the box, only the bottom of the
 screen, where a dialog draws itself, is read for one.
 
-Markers were read from Claude Code 2.1 and Antigravity CLI 1.5 screens.
+Markers were read from Claude Code 2.1, Antigravity CLI 1.5 and OpenCode 2.6 screens.
 """
 from __future__ import annotations
 
@@ -36,6 +36,17 @@ BOX_HEIGHT = 10   # Rule to rule: a prompt of several lines makes the box taller
 DIALOG_ROWS = 20  # A dialog's question and options sit this close to the bottom.
 AGY_IDLE_FOOTER = re.compile(r"^\s*\? for shortcuts")
 AGY_BUSY = re.compile(r"esc to cancel", re.IGNORECASE)
+# OpenCode's TUI draws a bottom rule (╹▀▀▀…) and a key-hint footer both on its
+# centered welcome screen and at the bottom of a conversation. While working,
+# the bottom status bar shows "esc interrupt" (or "esc again to interrupt").
+# Its permission prompt has both a heading line ("Permission required") and an
+# option line ("Allow once" / "Allow always") near the bottom; requiring both
+# at line start keeps transcript mentions of those words from triggering dialog.
+OPENCODE_DIALOG_TITLE = re.compile(r"^\s*[┃│]?\s*Permission required\b", re.IGNORECASE | re.MULTILINE)
+OPENCODE_DIALOG_ACTION = re.compile(r"^\s*[┃│]?\s*(?:Allow once|Allow always)\b", re.IGNORECASE | re.MULTILINE)
+OPENCODE_BUSY = re.compile(r"esc (?:again to )?interrupt", re.IGNORECASE)
+OPENCODE_RULE = re.compile(r"^\s*╹▀{8,}")
+OPENCODE_FOOTER = re.compile(r"ctrl\+p\s+commands|shift\+tab\s+agents", re.IGNORECASE)
 
 
 def lines(screen) -> list[str]:
@@ -136,6 +147,14 @@ def screen_state(program: str, rows: list[str]) -> str:
     its prompt box: then the hooks decide (Session.refresh), since a change
     in how Claude draws itself must not hide a finished turn.
     """
+    if program == "opencode":
+        if opencode_dialog(rows):
+            return "dialog"
+        if OPENCODE_BUSY.search("\n".join(bottom(rows, 8))):
+            return "busy"
+        if opencode_prompt(rows):
+            return "idle"
+        return "dialog" if dialog("\n".join(bottom(rows, DIALOG_ROWS))) else "busy"
     box = input_box(rows)
     if not box and dialog("\n".join(bottom(rows, DIALOG_ROWS))):
         return "dialog"
@@ -147,6 +166,17 @@ def screen_state(program: str, rows: list[str]) -> str:
     if CLAUDE_BUSY.search("\n".join(rows)):
         return "busy"
     return "idle" if box else "unclear"
+
+
+def opencode_dialog(rows: list[str]) -> bool:
+    """OpenCode permission prompt near the bottom: both heading and action lines."""
+    tail = "\n".join(bottom(rows, 12))
+    return bool(OPENCODE_DIALOG_TITLE.search(tail) and OPENCODE_DIALOG_ACTION.search(tail))
+
+
+def opencode_prompt(rows: list[str]) -> bool:
+    """OpenCode's prompt border or key-hint bar (centered on welcome, bottom in chat)."""
+    return any(OPENCODE_RULE.match(row) or OPENCODE_FOOTER.search(row) for row in rows)
 
 
 def input_box(rows: list[str]) -> bool:

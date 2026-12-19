@@ -43,6 +43,41 @@ CLAUDE_NO_PROMPT = ["> あれ，動いてる？", "", "● 引用します:", " 
 CLAUDE_PERMISSION = ["Do you want to proceed?", "❯ 1. Yes", "  2. No"]
 CLAUDE_TRUST = [" Quick safety check: Is this a project you created or one you trust?",
                 " ❯ No, exit", "   Yes, I trust this folder", " Enter to confirm · Esc to cancel"]
+OPENCODE_RULE = "  ╹" + "▀" * 50
+OPENCODE_WELCOME = [
+    "  █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█",
+    "  ┃  Ask anything…",
+    "  ┃  Build · Qwen 2.5 Coder LM Studio",
+    OPENCODE_RULE,
+    "  …/work  shift+tab agents  ctrl+p commands",
+    "", "", "", "", "", "", "", "", "", "", "", "",
+    "  ⊙ 1 MCP /mcps                                2.6.4",
+]
+OPENCODE_CHAT_IDLE = [
+    "   New session                   +",
+    "  ┃  hello",
+    "  Mentioning esc interrupt or Do you want to proceed? must not trigger.",
+    "", "", "", "", "", "", "", "",
+    "  ┃  Build · Qwen 2.5 Coder LM Studio",
+    OPENCODE_RULE,
+    "  …/work  shift+tab agents  ctrl+p commands",
+]
+OPENCODE_BUSY = [
+    "  ⠹ New session                   +",
+    "  ┃  Build · Qwen 2.5 Coder LM Studio",
+    OPENCODE_RULE,
+    "   ⬝⬝⬝⬝⬝■■■ esc interrupt       shift+tab agents  ctrl+p commands",
+]
+OPENCODE_BUSY_ESC = [
+    "  ⠙ New session                   +",
+    OPENCODE_RULE,
+    "   ■■■■■■⬝⬝ esc again to interrupt   shift+tab agents  ctrl+p commands",
+]
+OPENCODE_PERMISSION = [
+    "  Permission required",
+    "  shell: rm -rf tmp",
+    "  Allow once   Allow always   Reject",
+]
 
 
 class ScreenStateTest(unittest.TestCase):
@@ -63,6 +98,43 @@ class ScreenStateTest(unittest.TestCase):
         typed = CLAUDE_IDLE_GT[:-3] + [RULE, "> writerのノートできた？", RULE, CLAUDE_IDLE_GT[-1]]
         self.assertEqual(activity.screen_state("claude", typed), "idle")
         self.assertEqual(activity.screen_state("claude", CLAUDE_NO_PROMPT), "unclear")
+
+    def test_opencode(self):
+        self.assertEqual(activity.screen_state("opencode", OPENCODE_WELCOME), "idle")
+        self.assertEqual(activity.screen_state("opencode", OPENCODE_CHAT_IDLE), "idle")
+        self.assertEqual(activity.screen_state("opencode", OPENCODE_BUSY), "busy")
+        self.assertEqual(activity.screen_state("opencode", OPENCODE_BUSY_ESC), "busy")
+        self.assertEqual(activity.screen_state("opencode", OPENCODE_PERMISSION), "dialog")
+        boxed_perm = [
+            "  ┃  Permission required",
+            "  ┃  shell: rm -rf tmp",
+            "  ┃  Allow once   Allow always   Reject",
+        ]
+        self.assertEqual(activity.screen_state("opencode", boxed_perm), "dialog")
+        self.assertEqual(activity.screen_state("opencode", []), "busy")
+
+    def test_opencode_dialog_words_do_not_trigger_other_clis_or_scrollback(self):
+        claude_reading_docs = ["  Permission required · Allow once · Allow always"] + CLAUDE_IDLE
+        self.assertEqual(activity.screen_state("claude", claude_reading_docs), "idle")
+        agy_reading_docs = ["  Allow always"] + AGY_IDLE
+        self.assertEqual(activity.screen_state("agy", agy_reading_docs), "idle")
+        oc_scrollback = (
+            ["  Permission required", "  Allow once   Allow always   Reject"]
+            + [""] * 12
+            + ["  ┃  Build · Qwen 2.5 Coder LM Studio", OPENCODE_RULE,
+               "  …/work  shift+tab agents  ctrl+p commands"]
+        )
+        self.assertEqual(activity.screen_state("opencode", oc_scrollback), "idle")
+        # Transcript prose right above the prompt mentioning dialog labels must stay idle.
+        oc_prose = [
+            "  assistant: the dialog shows Allow once / Allow always buttons",
+            "  Mentioning Permission required inline is also not a dialog.",
+            "",
+            "  ┃  Build · Qwen 2.5 Coder LM Studio",
+            OPENCODE_RULE,
+            "  …/work  shift+tab agents  ctrl+p commands",
+        ]
+        self.assertEqual(activity.screen_state("opencode", oc_prose), "idle")
 
     def test_transcript_above_the_input_box_is_not_a_dialog(self):
         # The person's numbered prompt, echoed behind the prompt mark, and the

@@ -111,7 +111,13 @@
       <select name="program">
         <option value="claude">Claude Code</option>
         <option value="agy">Antigravity</option>
+        <option value="opencode">OpenCode</option>
       </select>
+    </label>
+    <label id="m-model-field" hidden>モデル（任意）
+      <input name="model" list="m-opencode-models" placeholder="空欄なら既定（例: ollama/qwen3:32b）" autocomplete="off">
+      <datalist id="m-opencode-models"></datalist>
+      <span class="m-field-hint">provider/model 形式。起動後も端末の Ctrl+X M で変更できます。</span>
     </label>
     <label>作業フォルダ（PC 上のパス）
       <input name="cwd" required placeholder="C:\path\to\project" autocomplete="off">

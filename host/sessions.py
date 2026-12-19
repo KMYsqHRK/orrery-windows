@@ -55,10 +55,22 @@ LATE_REPLIES = re.compile(r"\x1b\[\?[0-9;]*\$y|\x1b\[\?[0-9;]*u")
 CLEAR_SCROLLBACK = re.compile(r"\x1b\[3J")
 HOOK_GRACE = 15.0  # Claude without any hook by then: fall back to the screen.
 STUCK_BUSY = 30.0  # Claude busy by hook but quiet at its prompt this long: idle.
+MAX_MODEL_LEN = 200
 # When two agy agents in the same folder have Enters within this many seconds
 # of each other for the same new conversation file, treat the match as ambiguous
 # rather than guessing.
 AMBIGUOUS_ENTER = 1.0
+
+
+def clean_model(program: str, model: object) -> str | None:
+    if program != "opencode" or not isinstance(model, str):
+        return None
+    text = model.strip()
+    if not text:
+        return None
+    if len(text) > MAX_MODEL_LEN:
+        raise HubError(f"model name must be at most {MAX_MODEL_LEN} characters")
+    return text
 
 
 def without_queries(data: str) -> str:
@@ -109,6 +121,7 @@ class Agent:
     cwd: str
     conversation: str | None = None  # Its own conversation, which RESUME reopens.
     extra_args: list[str] | None = None  # Per-agent CLI arguments (e.g. --model).
+    model: str | None = None             # Optional provider/model override (OpenCode).
 
 
 class Session:
@@ -273,6 +286,18 @@ class Session:
             finally:
                 self.injecting = False
 
+    async def interrupt(self, viewer) -> None:
+        """Send Esc to stop the current turn; OpenCode requires a second Esc while busy."""
+        if self.status != "running":
+            return
+        self.owner = viewer
+        seen = activity.screen_state(self.program, self.screen_rows())
+        self.write("\x1b", user=False)
+        if self.program == "opencode" and seen == "busy":
+            await asyncio.sleep(0.15)
+            if self.status == "running":
+                self.write("\x1b", user=False)
+
     def resize(self, rows: int, cols: int) -> None:
         rows, cols = max(5, min(int(rows), 500)), max(20, min(int(cols), 1000))
         if (rows, cols) != (self.rows, self.cols) and self.status == "running":
@@ -366,12 +391,16 @@ class Manager:
                 agent = Agent(check_name(row["name"]), row["program"], row["cwd"])
             except (KeyError, TypeError, HubError):
                 continue
-            if conversations.valid(row.get("conversation")):
-                agent.conversation = row["conversation"].lower()
+            if conversations.valid(row.get("conversation"), agent.program):
+                agent.conversation = conversations.normalize(row["conversation"])
             try:
                 agent.extra_args = check_extra_args(row.get("extra_args"))
             except HubError:
                 agent.extra_args = None
+            try:
+                agent.model = clean_model(agent.program, row.get("model"))
+            except HubError:
+                agent.model = None
             if agent.program in programs.PROGRAMS:
                 self.agents[agent.name.lower()] = agent
 
@@ -390,7 +419,7 @@ class Manager:
 
     def create(self, name: str, program: str, cwd: str, *, start: bool = False,
                resume: bool = False, rows: int = 30, cols: int = 120,
-               extra_args: list[str] | None = None) -> Agent:
+               extra_args: list[str] | None = None, model: str | None = None) -> Agent:
         """Add an agent to the roster; with ``start``, only once its terminal is up.
 
         A start that fails (the CLI is not installed, the process cannot be
@@ -403,10 +432,11 @@ class Manager:
         if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise HubError("folder must be an existing absolute path")
         cleaned_args = check_extra_args(extra_args)
+        cleaned_model = clean_model(program, model)
         key = name.lower()
         if key in self.agents:
             raise HubError(f"an agent named {name} already exists")
-        agent = Agent(name, program, os.path.normpath(cwd), extra_args=cleaned_args)
+        agent = Agent(name, program, os.path.normpath(cwd), extra_args=cleaned_args, model=cleaned_model)
         self.agents[key] = agent  # start() finds the agent here.
         try:
             if start:
@@ -449,9 +479,9 @@ class Manager:
         if session.status == "running":
             return session
         launch = self.builder(agent.program, agent.name, resume=resume,
-                              conversation=agent.conversation, hub_db=self.hub_db,
-                              host_url=self.host_url, host_token=self.host_token,
-                              extra_args=agent.extra_args)
+                              conversation=agent.conversation, model=agent.model,
+                              hub_db=self.hub_db, host_url=self.host_url,
+                              host_token=self.host_token, extra_args=agent.extra_args)
         session.start(launch, agent.cwd, rows, cols)
         # Only a terminal that is up joins the hub (its MCP server, started by
         # the CLI, registers too, but takes longer).
@@ -464,8 +494,8 @@ class Manager:
     def conversation_seen(self, name: str, conversation: str) -> None:
         """The agent is now in ``conversation`` (a Claude hook reported it)."""
         agent = self.agents.get(str(name).lower())
-        if agent is not None and conversations.valid(conversation):
-            conversation = conversation.lower()
+        if agent is not None and conversations.valid(conversation, agent.program):
+            conversation = conversations.normalize(conversation)
             if agent.conversation != conversation:
                 agent.conversation = conversation
                 self.save()

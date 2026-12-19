@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sqlite3
 import sys
@@ -54,7 +55,8 @@ class BuildTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.env = Env(ORRERY_WIN_STATE=self.tmp.name, ORRERY_CLAUDE=sys.executable,
-                       ORRERY_AGY=sys.executable, CLAUDE_CONFIG_DIR=self.tmp.name)
+                       ORRERY_AGY=sys.executable, ORRERY_OPENCODE=sys.executable,
+                       CLAUDE_CONFIG_DIR=self.tmp.name)
         self.env.__enter__()
 
     def tearDown(self):
@@ -107,6 +109,54 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(run_mock.call_count, 2)
         for call in run_mock.call_args_list:
             self.assertEqual(call.kwargs.get("creationflags"), programs.NO_WINDOW)
+
+    def test_opencode_launch_resume_and_config_merge(self):
+        fresh = programs.build("opencode", "curie", model="ollama/qwen3:32b", hub_db=r"C:\tmp\hub.db")
+        self.assertTrue(conversations.valid(fresh.conversation, "opencode"))
+        self.assertIn("--standalone", fresh.argv)
+        self.assertNotIn("--continue", fresh.argv)
+        self.assertEqual(self.flag(fresh, "--session"), fresh.conversation)
+        cfg = json.loads(fresh.env["OPENCODE_CONFIG_CONTENT"])
+        self.assertEqual(cfg["model"], "ollama/qwen3:32b")
+        server = cfg["mcp"]["servers"]["orrery-hub"]
+        self.assertEqual(server["type"], "local")
+        self.assertEqual(server["command"][-4:], ["--agent", "curie", "--db", r"C:\tmp\hub.db"])
+        self.assertIn({"action": "orrery-hub_*", "resource": "*", "effect": "allow"}, cfg["permissions"])
+
+        saved = "ses_AbCdEf0123456789XyZ"
+        resumed = programs.build("opencode", "curie", resume=True, conversation=saved)
+        self.assertEqual((self.flag(resumed, "--session"), resumed.conversation), (saved, saved))
+
+        with Env(OPENCODE_CONFIG_CONTENT=json.dumps({
+            "mcp": {"servers": {"other": {"type": "remote", "url": "https://example.com/mcp"}}},
+            "permissions": [{"action": "shell", "resource": "git *", "effect": "allow"}],
+        })):
+            merged = programs.build("opencode", "curie")
+        mcfg = json.loads(merged.env["OPENCODE_CONFIG_CONTENT"])
+        self.assertIn("other", mcfg["mcp"]["servers"])
+        self.assertIn("orrery-hub", mcfg["mcp"]["servers"])
+        self.assertEqual(len(mcfg["permissions"]), 2)
+
+    def test_opencode_models_reads_jsonc_config(self):
+        cfg_dir = Path(self.tmp.name) / "xdg" / "opencode"
+        cfg_dir.mkdir(parents=True)
+        (cfg_dir / "opencode.jsonc").write_text(
+            '{\n'
+            '  // Local models\n'
+            '  "model": "ollama/qwen3:32b",\n'
+            '  "providers": {\n'
+            '    "ollama": {"models": {"qwen3:32b": {}, "gemma3:27b": {},}},\n'
+            '    "lmstudio": {"models": {"deepseek-r1": {"name": "a,}"}}},\n'
+            '  },\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        with Env(XDG_CONFIG_HOME=str(Path(self.tmp.name) / "xdg"), OPENCODE_CONFIG="",
+                 OPENCODE_CONFIG_CONTENT=""):
+            models = programs.opencode_models()
+        self.assertIn("ollama/qwen3:32b", models)
+        self.assertIn("ollama/gemma3:27b", models)
+        self.assertIn("lmstudio/deepseek-r1", models)
 
 
 class WorkspaceTest(unittest.TestCase):

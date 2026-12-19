@@ -83,7 +83,7 @@ TOOLS = [
 ]
 
 
-CLI_EXES = frozenset({"agy.exe", "claude.exe"})
+CLI_EXES = frozenset({"agy.exe", "claude.exe", "opencode.exe"})
 TH32CS_SNAPPROCESS = 0x00000002
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
@@ -200,6 +200,8 @@ def program_of(client: str) -> str:
         return "claude"
     if any(word in client for word in ("antigravity", "agy", "jetski", "gemini")):
         return "agy"
+    if "opencode" in client:
+        return "opencode"
     return re.sub(r"[^a-z0-9]+", "-", client).strip("-")[:20] or "client"
 
 
