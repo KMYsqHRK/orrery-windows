@@ -1,8 +1,6 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const LABELS = {claude: 'Claude Code', agy: 'Antigravity', opencode: 'OpenCode'};
-const PILLS = {claude: 'CLAUDE', agy: 'AGY', opencode: 'OC'};
 const ACTIVITY = {
   idle: '待機中', busy: '作業中', attention: '判断待ち', starting: '起動中',
   stopped: '停止', exited: '終了',
@@ -101,6 +99,17 @@ function same(a, b) { return a != null && b != null && a.toLowerCase() === b.toL
 function current() { return state.agents.find((a) => same(a.name, selected)) || null; }
 function stateOf(agent) { return agent.status === 'running' ? agent.activity : agent.status; }
 function folderName(path) { return (path || '').split(/[\\/]/).filter(Boolean).pop() || path; }
+function adapterList() { return Array.isArray(state.adapters) ? state.adapters : []; }
+function adapterOf(program) { return adapterList().find((a) => a.id === program) || null; }
+function programLabel(program) { const a = adapterOf(program); return (a && a.label) || program; }
+function pillLabel(program) { const a = adapterOf(program); return (a && a.short_label) || String(program || '').toUpperCase(); }
+function styledPill(program) {
+  const pill = el('span', {className: `m-pill ${program}`, textContent: pillLabel(program)});
+  const a = adapterOf(program);
+  if (a && a.chip_color) pill.style.color = a.chip_color;
+  if (a && a.chip_border) pill.style.borderColor = a.chip_border;
+  return pill;
+}
 
 function ago(ts) {
   if (!ts) return '';
@@ -193,7 +202,7 @@ function renderAgents() {
   list.replaceChildren();
   $('m-agents-empty').hidden = state.agents.length > 0;
   for (const agent of state.agents) {
-    const hay = `${agent.name} ${LABELS[agent.program] || ''} ${agent.model || ''} ${agent.cwd}`.toLowerCase();
+    const hay = `${agent.name} ${programLabel(agent.program)} ${agent.model || ''} ${agent.cwd}`.toLowerCase();
     if (q && !hay.includes(q)) continue;
     const s = stateOf(agent);
     const running = agent.status === 'running';
@@ -207,7 +216,7 @@ function renderAgents() {
         el('div', {className: 'm-card-name'},
           el('span', {className: 'm-card-name-text', textContent: agent.name}),
           makeCopyButton(agent.name),
-          el('span', {className: `m-pill ${agent.program}`, textContent: PILLS[agent.program] || agent.program.toUpperCase()}),
+          styledPill(agent.program),
           s === 'attention' ? el('span', {className: 'm-pill attn', textContent: '要確認'}) : null,
           agent.unread ? el('span', {className: 'm-badge', textContent: String(agent.unread)}) : null,
         ),
@@ -311,7 +320,8 @@ function renderChatHeader() {
   $('m-composer').hidden = !running;
 
   if (!userPickedView) {
-    chatView = (agent.program === 'claude' || agent.program === 'agy') ? 'history' : 'screen';
+    const adapter = adapterOf(agent.program);
+    chatView = (adapter && adapter.supports_history) ? 'history' : 'screen';
   }
   const showQuick = running && s === 'attention';
   $('m-quick').hidden = !showQuick;
@@ -458,21 +468,40 @@ function renderMail() {
   }
 }
 
-let lastModels = '';
-function renderModels() {
-  const models = Array.isArray(state.opencode_models) ? state.opencode_models : [];
-  const sig = models.join('\n');
-  if (sig === lastModels) return;
-  lastModels = sig;
-  const list = $('m-opencode-models');
-  if (!list) return;
-  list.replaceChildren(...models.map((m) => el('option', {value: m})));
+let lastAdaptersSig = '';
+let lastModelsSig = '';
+function renderAdapters() {
+  const list = adapterList();
+  const sig = list.map((a) => `${a.id}:${a.label}`).join('\n');
+  const form = $('m-create-form');
+  if (form && sig && sig !== lastAdaptersSig) {
+    lastAdaptersSig = sig;
+    const selectEl = form.elements.program;
+    const prev = selectEl.value;
+    selectEl.replaceChildren(...list.map((a) => el('option', {value: a.id, textContent: a.label})));
+    if (prev && list.some((a) => a.id === prev)) selectEl.value = prev;
+  }
+  syncModelField();
 }
 
 function syncModelField() {
   const form = $('m-create-form');
   const field = $('m-model-field');
-  if (form && field) field.hidden = form.elements.program.value !== 'opencode';
+  if (!form || !field) return;
+  const adapter = adapterOf(form.elements.program.value);
+  const supported = Boolean(adapter && adapter.supports_model);
+  field.hidden = !supported;
+  if (!supported) return;
+  const input = form.elements.model;
+  if (input) input.placeholder = adapter.model_placeholder || '';
+  const hint = $('m-model-hint');
+  if (hint) hint.textContent = adapter.model_hint || '';
+  const models = Array.isArray(adapter.models) ? adapter.models : [];
+  const sig = `${adapter.id}\n${models.join('\n')}`;
+  if (sig === lastModelsSig) return;
+  lastModelsSig = sig;
+  const datalist = $('m-model-options');
+  if (datalist) datalist.replaceChildren(...models.map((m) => el('option', {value: m})));
 }
 
 async function refresh() {
@@ -483,7 +512,7 @@ async function refresh() {
   }
   if (selected && !current()) selected = null;
   if (!selected && state.agents.length) selected = state.agents[0].name;
-  renderModels();
+  renderAdapters();
   renderSummary();
   renderAgents();
   renderChatHeader();

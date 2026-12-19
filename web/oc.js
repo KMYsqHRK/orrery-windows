@@ -18,11 +18,7 @@
   const win = window.OrreryWin;
   if (!win) return;
 
-  const PROVIDER = {
-    claude: {asset: 'anthropic', label: 'Claude', engine: 'Claude Code'},
-    agy: {asset: 'google', label: 'Gemini', engine: 'Antigravity'},
-    opencode: {asset: null, label: 'OpenCode', engine: 'OpenCode', compact: 'OC'},
-  };
+  let adaptersById = new Map();
   // The cockpit's act_state words: 'work' spins the amber arc, 'ask' raises
   // the "someone is waiting on you" glyph.
   const ACT_STATE = {busy: 'work', starting: 'work', attention: 'ask'};
@@ -34,16 +30,21 @@
 
   function folder(path) { return (path || '').split(/[\\/]/).filter(Boolean).pop() || ''; }
 
+  function providerOf(program) {
+    const adapter = adaptersById.get(program);
+    return adapter && adapter.provider_badge ? adapter.provider_badge : null;
+  }
+
   function toAgent(agent) {
     const running = agent.status === 'running';
     const activity = running ? agent.activity : agent.status;
-    const provider = PROVIDER[agent.program];
+    const provider = providerOf(agent.program);
     return {
       name: agent.name,
       running,
       act_state: running ? (ACT_STATE[activity] || 'idle') : 'idle',
-      program: provider ? provider.engine : agent.program,
-      model: agent.model || (provider ? provider.engine : agent.program),
+      program: (provider && provider.engine) || agent.program,
+      model: agent.model || (provider && provider.engine) || agent.program,
       // The planetarium prints a role under each name; the working folder
       // is what tells two Windows agents apart.
       annot: {role: folder(agent.cwd)},
@@ -58,8 +59,8 @@
 
   function providerPresentation(agent) {
     const program = agent && agent.windows ? agent.windows.program : '';
-    const provider = PROVIDER[program] || null;
-    const text = provider ? provider.engine : String((agent && agent.program) || 'agent');
+    const provider = providerOf(program);
+    const text = (provider && provider.engine) || String((agent && agent.program) || 'agent');
     const compactText = (provider && provider.compact) || Array.from(text).slice(0, 2).join('').toUpperCase();
     return {
       provider: provider && provider.asset ? {asset: provider.asset, label: provider.label} : null,
@@ -85,6 +86,8 @@
   });
 
   document.addEventListener('win:state', (event) => {
+    const list = (event.detail && event.detail.state && event.detail.state.adapters) || [];
+    adaptersById = new Map(list.map((adapter) => [adapter.id, adapter]));
     agents = (event.detail.state.agents || []).map(toAgent);
     document.dispatchEvent(new CustomEvent('oc:agents', {detail: {agents}}));
   });

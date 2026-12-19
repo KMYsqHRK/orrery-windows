@@ -77,16 +77,12 @@
     <h2>NEW AGENT</h2>
     <label>名前<input name="name" pattern="[A-Za-z][A-Za-z0-9_.\-]{0,63}" placeholder="空欄なら偉人の名前から選びます（例: Curie）" autocomplete="off"></label>
     <label>CLI
-      <select name="program">
-        <option value="claude">Claude Code</option>
-        <option value="agy">Antigravity</option>
-        <option value="opencode">OpenCode</option>
-      </select>
+      <select name="program"></select>
     </label>
     <label id="model-field" hidden>モデル（任意）
-      <input name="model" list="opencode-models" placeholder="空欄なら既定（例: ollama/qwen3:32b）" autocomplete="off">
-      <datalist id="opencode-models"></datalist>
-      <span class="field-hint">provider/model 形式。起動後も端末の Ctrl+X M で変更できます。</span>
+      <input name="model" list="model-options" placeholder="" autocomplete="off">
+      <datalist id="model-options"></datalist>
+      <span id="model-hint" class="field-hint"></span>
     </label>
     <label>作業フォルダ
       <span class="path-row">
