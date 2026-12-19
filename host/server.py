@@ -365,6 +365,18 @@ async def update_agent(request):
                                   restart_required=running))
 
 
+async def reorder_agents(request):
+    """Persist the user's custom roster order."""
+    data = await body(request)
+    if "names" not in data:
+        return error("names is required")
+    try:
+        order = request.app[MANAGER].reorder(data.get("names"))
+    except HubError as exc:
+        return error(str(exc))
+    return web.json_response(dict(ok=True, order=order))
+
+
 async def pick_folder(request):
     """Open Windows' folder dialog on this desktop; answer with the chosen path or null."""
     if not _is_local_request(request):
@@ -693,6 +705,7 @@ def make_app(port: int, hub_db: str | None = None, *, builder=None,
     app.router.add_get("/favicon.svg", favicon)
     app.router.add_get("/api/state", state)
     app.router.add_post("/api/agents", create_agent)
+    app.router.add_post("/api/agents/reorder", reorder_agents)
     app.router.add_patch("/api/agents/{name}", update_agent)
     app.router.add_post("/api/pick-folder", pick_folder)
     app.router.add_post("/api/agents/{name}/start", start_agent)
