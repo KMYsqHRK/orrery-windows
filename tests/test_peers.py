@@ -407,6 +407,52 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
         [notice] = await until(lambda: self.one.hub.inbox("alice"))
         self.assertIn("old@pc9", notice["body"])
 
+    async def test_remote_agents_for_the_graph(self):
+        self.two.hub.register("removed")  # Known to pc2's hub, not in its host's roster.
+        self.one.start()
+        self.two.start()
+        self.two.link.roster_here = lambda: {"bob"}
+        link = self.one.link
+        bob = dict(name="bob@pc2", program="agy", peer="pc2", connected=True)
+        await until(lambda: link.remote_agents() == [bob])
+        self.assertIn("removed@pc2", [a["name"] for a in self.one.hub.agents()])  # Can still get mail.
+        link.next_roster["pc2"] = time.monotonic() + 60  # Its mail alone makes a new agent appear.
+        self.two.hub.register("carol")
+        self.two.hub.send("carol", "alice@pc1", "s", "b")
+        await until(lambda: "carol@pc2" in [a["name"] for a in link.remote_agents()])
+        link.next_roster.clear()  # The next list has the last word.
+        await until(lambda: link.remote_agents() == [bob])
+        await self.two.stop()
+        await until(lambda: link.remote_agents() == [dict(bob, connected=False)])
+        with self.one.here():
+            peers.remove("pc2")
+        await until(lambda: link.remote_agents() == [])
+
+    async def test_mail_while_the_list_is_fetched_keeps_its_sender_in_the_graph(self):
+        await self.connect()
+        link, real = self.one.link, Client.agents
+        names = lambda: [a["name"] for a in link.remote_agents()]  # noqa: E731
+        await until(lambda: names() == ["bob@pc2"])
+        fetched, answered = asyncio.Event(), asyncio.Event()
+
+        async def slow(client):
+            rows = await real(client)
+            if client is link.clients["pc2"]:
+                fetched.set()
+                await answered.wait()
+            return rows
+
+        with mock.patch.object(Client, "agents", slow):
+            await asyncio.wait_for(fetched.wait(), 15)  # This list does not have carol yet.
+            self.two.hub.register("carol")
+            self.two.hub.send("carol", "alice@pc1", "s", "b")
+            await until(lambda: self.one.hub.inbox("alice"))
+            link.roster = 60
+            link.next_roster["pc2"] = time.monotonic() + 60  # No later list may help.
+            answered.set()
+            await until(lambda: "pc2" not in link.tasks)
+        self.assertEqual(names(), ["bob@pc2", "carol@pc2"])
+
     async def test_agents_no_longer_listed_disappear(self):
         await self.connect()
         self.one.hub.sync_remote("pc2", [dict(name="ghost")])
@@ -639,6 +685,7 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
     """Two whole hosts: mail sent on one types a notice into a real terminal on the other."""
 
     async def test_mail_wakes_an_agent_on_the_other_host(self):
+        from host import portraits
         from host.server import MANAGER, make_app
 
         def builder(program, name, **kwargs):
@@ -649,7 +696,7 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
             codes = [pc.pair() for pc in pcs]
             pcs[0].join(codes[1])
             pcs[1].join(codes[0])
-            runners, apps = [], []
+            runners, apps, bases = [], [], []
             try:
                 for pc, agent in zip(pcs, ("alice", "bob")):
                     port = free_port()
@@ -661,6 +708,7 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                         await runner.setup()
                         runners.append(runner)
                         apps.append(app)
+                        bases.append(f"http://127.0.0.1:{port}")
                         await web.TCPSite(runner, "127.0.0.1", port).start()
                         app[MANAGER].create(agent, "claude", str(pc.state), start=True)
                     # The cockpit's port knows nothing of peer mail.
@@ -668,6 +716,22 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                         async with http.get(f"http://127.0.0.1:{port}/api/peer/agents") as answer:
                             self.assertEqual(answer.status, 404)
                 await until(lambda: pcs[0].hub.known_peers())
+                async with aiohttp.ClientSession() as http:  # What the graph is drawn from.
+                    async def get(path):
+                        async with http.get(bases[0] + path) as answer:
+                            return answer.status, await answer.json() if path == "/api/state" else None
+
+                    async def remote_agents():
+                        return (await get("/api/state"))[1]["remote_agents"]
+
+                    end = time.monotonic() + 15
+                    while not (remote := await remote_agents()) and time.monotonic() < end:
+                        await asyncio.sleep(0.1)
+                    self.assertEqual(remote, [dict(name="bob@pc2", program="claude", peer="pc2", connected=True,
+                                                   portrait=portraits.portrait_stem("bob"))])
+                    self.assertEqual([a["name"] for a in (await get("/api/state"))[1]["agents"]], ["alice"])
+                    self.assertEqual((await get("/telemetry/portrait?name=bob@pc2"))[0], 200)
+                    self.assertEqual((await get("/telemetry/portrait?name=eve@pc2"))[0], 404)
                 session = apps[1][MANAGER].sessions["bob"]
                 await until(lambda: any("READY" in row for row in session.screen_rows()))
                 session.hook("Stop")  # The stand-in has no prompt of its own to show it is idle.

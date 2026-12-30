@@ -315,6 +315,9 @@ async def state(request):
     return web.json_response(dict(
         version=__version__,
         agents=agents,
+        # Apart from ``agents``: they have no terminal here, and nothing here can start or stop them.
+        remote_agents=[dict(a, portrait=portraits.portrait_stem(a["name"].partition("@")[0]))
+                       for a in app[SETTINGS]["link"].remote_agents()],
         agy_hub=app[SETTINGS].get("agy_hub"),
         adapters=adapter_meta,
         programs={m["id"]: m["available"] for m in adapter_meta},
@@ -555,11 +558,16 @@ async def telemetry_mail_recent(request):
 
 async def telemetry_portrait(request):
     name = request.query.get("name", "")
-    try:
-        agent = request.app[MANAGER].get(name)
-    except KeyError:
-        return error("no such agent", 404)
-    stem = portraits.portrait_stem(agent.name)
+    if "@" in name:  # On another PC; it wears the portrait it has there.
+        if not any(a["name"].lower() == name.lower() for a in request.app[SETTINGS]["link"].remote_agents()):
+            return error("no such agent", 404)
+        bare = name.partition("@")[0]
+    else:
+        try:
+            bare = request.app[MANAGER].get(name).name
+        except KeyError:
+            return error("no such agent", 404)
+    stem = portraits.portrait_stem(bare)
     if stem is None:
         return error("no portraits", 404)
     return web.FileResponse(PORTRAITS / f"{stem}.png")
@@ -658,7 +666,10 @@ async def on_startup(app):
                            builder=settings.get("builder"))
     dispatcher = Dispatcher(app[MANAGER], **settings.get("dispatcher", {}))
     settings["dispatcher_task"] = loop.create_task(dispatcher.run())
-    settings["peer_task"] = loop.create_task(PeerLink(app[MANAGER].hub, **settings.get("peer_link", {})).run())
+    manager = app[MANAGER]
+    link = PeerLink(manager.hub, roster_here=lambda: set(manager.agents), **settings.get("peer_link", {}))
+    settings["link"] = link
+    settings["peer_task"] = loop.create_task(link.run())
     settings["tracker_task"] = loop.create_task(track_conversations(app[MANAGER]))
     if settings.get("check_agy", True):
         settings["agy_hub"] = await loop.run_in_executor(None, programs.agy_hub_registered)

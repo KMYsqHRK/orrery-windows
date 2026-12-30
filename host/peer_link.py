@@ -145,8 +145,9 @@ class Client:
 class PeerLink:
     def __init__(self, hub: Hub, *, tick: float = TICK, roster: float = ROSTER,
                  first_delay: float = FIRST_DELAY, max_delay: float = MAX_DELAY,
-                 expire: float = EXPIRE, reopen: float = REOPEN):
-        self.hub = hub
+                 expire: float = EXPIRE, reopen: float = REOPEN, roster_here=None):
+        """``roster_here`` returns the names (lower case) in this host's roster."""
+        self.hub, self.roster_here = hub, roster_here
         self.tick, self.roster, self.reopen = tick, roster, reopen
         self.first_delay, self.max_delay, self.expire = first_delay, max_delay, expire
         # Fixed now, like the manager's own files.
@@ -159,6 +160,9 @@ class PeerLink:
         self.tasks: dict[str, asyncio.Task] = {}
         self.failures: dict[str, int] = {}
         self.next_roster: dict[str, float] = {}
+        self.connected: set[str] = set()       # PCs whose last answer was a good one.
+        self.there: dict[str, set[str]] = {}   # Per PC, the names in its host's roster.
+        self.heard: dict[str, set[str]] = {}   # Per PC, who wrote since its list was last asked for.
         # Last problem logged per PC and topic, so that each is logged once.
         self.said: dict[tuple[str, str], str] = {}
         self.next_daily = 0.0
@@ -235,6 +239,8 @@ class PeerLink:
         self.signature, self.config, self.clients = signature, config, clients
         self.failures.clear()
         self.next_roster.clear()
+        self.connected.clear()
+        self.there = {label: names for label, names in self.there.items() if label in clients}
         self.said.clear()
         self.next_open = self.next_daily = 0.0
         for label in clients:
@@ -297,7 +303,12 @@ class PeerLink:
 
     async def get_agents(self, request: web.Request) -> web.Response:
         # Names and programs only: a working folder's path is nobody else's business.
-        agents = [dict(name=a["name"], program=a["program"]) for a in self.hub.agents() if not a["peer"]]
+        # The hub also knows agents removed from the roster, and people using the
+        # CLI. They can get mail, but the other PC's graph has no use for them.
+        here = self.roster_here() if self.roster_here else None
+        agents = [dict(name=a["name"], program=a["program"],
+                       in_roster=here is None or a["name"].lower() in here)
+                  for a in self.hub.agents() if not a["peer"]]
         return web.json_response(dict(node=self.config.label, protocol=PROTOCOL, agents=agents))
 
     async def post_message(self, request: web.Request) -> web.Response:
@@ -313,10 +324,22 @@ class PeerLink:
         if peer is None:  # Unpaired, or hung up, while the message was coming in.
             return web.json_response(dict(error="not_paired"), status=403)
         try:
-            return web.json_response(self.hub.receive(peer, mail))
+            answer = self.hub.receive(peer, mail)
+            if answer["accepted"]:  # Show a new agent at once; the next list asked for has the last word.
+                for names in (self.there, self.heard):
+                    names.setdefault(peer, set()).add(mail["from"].lower())
+            return web.json_response(answer)
         except ValueError as exc:  # HubError, or text that is not valid Unicode.
             return web.json_response(
                 dict(error=str(exc) if isinstance(exc, HubError) else "invalid text"), status=400)
+
+    def remote_agents(self) -> list[dict]:
+        """The agents in the paired PCs' rosters, for the graph. Empty for a PC
+        that has not answered since this host started."""
+        return [dict(name=a["name"], program=a["program"], peer=a["peer"],
+                     connected=a["peer"] in self.connected)
+                for a in self.hub.agents()
+                if a["peer"] and a["name"].partition("@")[0].lower() in self.there.get(a["peer"], ())]
 
     # Delivery ---------------------------------------------------------------
 
@@ -332,16 +355,22 @@ class PeerLink:
             if now >= self.next_roster.get(label, 0.0):
                 self.next_roster[label] = now + self.roster
                 asked = hub_now()
+                self.heard.pop(label, None)
                 try:
                     agents = await client.agents()
                     self.reachable(label)
                     self.hub.sync_remote(label, agents,
                                          complete_since=asked if len(agents) < MAX_AGENTS else None)
+                    self.there[label] = {a["name"].lower() for a in agents
+                                         if isinstance(a, dict) and isinstance(a.get("name"), str)
+                                         and a.get("in_roster") is not False
+                                         } | self.heard.get(label, set())  # Maybe newer than the list.
                 except (Busy, Refused, HubError) as exc:  # Mail may still work.
                     self.say(label, f"its list of agents could not be read: {exc}")
             for message_id in self.hub.outbox_due(label):
                 await self.deliver(label, client, message_id)
         except Unreachable as exc:
+            self.connected.discard(label)
             failures = self.failures.get(label, 0)
             self.failures[label] = failures + 1
             self.hub.outbox_retry(label, str(exc), self.delay(failures))
@@ -352,6 +381,7 @@ class PeerLink:
         return min(self.max_delay, self.first_delay * 2 ** min(failures, 10))
 
     def reachable(self, label: str) -> None:
+        self.connected.add(label)
         if self.failures.pop(label, 0):
             self.said.pop((label, ""), None)
             self.hub.outbox_wake(label)

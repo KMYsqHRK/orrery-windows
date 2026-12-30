@@ -53,6 +53,23 @@
     };
   }
 
+  // An agent on a paired PC, named bob@pc2. It has no terminal here, so a
+  // click only narrows the mail to it, and what it is doing is not known.
+  function toRemote(agent) {
+    const provider = providerOf(agent.program);
+    const engine = (provider && provider.engine) || agent.program || 'agent';
+    return {
+      name: agent.name,
+      running: agent.connected,
+      act_state: 'idle',
+      program: engine,
+      model: engine,
+      annot: {role: agent.connected ? agent.peer : `未接続 · ${agent.peer}`},
+      cwd: '',
+      windows: agent,
+    };
+  }
+
   function toMessage(m) {
     return {...m, recipients: (m.recipients || '').split(', ').filter(Boolean)};
   }
@@ -88,7 +105,8 @@
   document.addEventListener('win:state', (event) => {
     const list = (event.detail && event.detail.state && event.detail.state.adapters) || [];
     adaptersById = new Map(list.map((adapter) => [adapter.id, adapter]));
-    agents = (event.detail.state.agents || []).map(toAgent);
+    agents = [...(event.detail.state.agents || []).map(toAgent),
+      ...(event.detail.state.remote_agents || []).map(toRemote)];
     document.dispatchEvent(new CustomEvent('oc:agents', {detail: {agents}}));
   });
 
