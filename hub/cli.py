@@ -40,27 +40,40 @@ def tailscale_ip() -> str | None:
 def confirm(question: str) -> bool:
     if not sys.stdin.isatty():
         return False
-    return input(question).strip().lower() in ("y", "yes")
+    try:
+        return input(question).strip().lower() in ("y", "yes")
+    except EOFError:  # NUL, for one, calls itself a terminal on Windows.
+        return False
+
+
+def ask_code() -> str:
+    try:
+        return input("Pairing code of the other PC: ")
+    except EOFError:
+        raise PeerError("no pairing code was given") from None
 
 
 def peer_command(args, hub: Hub) -> int:
     from host import peers
 
     if args.action == "pair":
+        old = peers.load()
         config, new = peers.pair(args.label, args.ip, args.port, renew=args.renew, tailscale=tailscale_ip)
         print(f"This PC:      {config.label} ({config.ip}:{config.port})")
         print(f"Fingerprint:  {peers.short(config.sha256)}")
         print(f"Valid until:  {config.expires[:10]}")
         if new and config.peers:
             print(f"The certificate is new: join this code again on {', '.join(config.peers)}.")
+        elif config.peers and (old.label, old.ip, old.port) != (config.label, config.ip, config.port):
+            print(f"This PC's name or address changed: join this code again on {', '.join(config.peers)}.")
         print("\nOn the other PC, run 'python hub\\cli.py peer join' and paste this line "
               "(it holds no secret):\n")
         print(peers.encode(config))
         return 0
     if args.action == "join":
-        label, peer = peers.decode(args.code or input("Pairing code of the other PC: "))
-        config = peers.load()
-        if config and label in config.peers and config.peers[label].sha256 != peer.sha256:
+        label, peer = peers.decode(args.code or ask_code())
+        config = peers.check_join(label, peer)  # Before a person compares fingerprints for nothing.
+        if label in config.peers and config.peers[label].sha256 != peer.sha256:
             print(f"This replaces the certificate {label} had until now.")
         print(f"Other PC:     {label} ({peer.ip}:{peer.port})")
         print(f"Fingerprint:  {peers.short(peer.sha256)}")
@@ -86,6 +99,7 @@ def peer_command(args, hub: Hub) -> int:
 
 def peer_status(peers, hub: Hub) -> int:
     import asyncio
+    import ssl
     from host.peer_link import Busy, Client, Refused, Unreachable
 
     config = peers.load()
@@ -94,14 +108,20 @@ def peer_status(peers, hub: Hub) -> int:
         return 0
     print(f"This PC: {config.label} ({config.ip}:{config.port}), certificate valid until {config.expires[:10]}")
 
-    async def ask(peer) -> str:
+    try:
+        clients = [Client(peer) for peer in config.peers.values()]
+    except (ssl.SSLError, OSError) as exc:
+        raise PeerError(f"the certificates cannot be used ({exc}): run 'peer pair --renew' here, "
+                        "then join the new code on the other PCs") from exc
+
+    async def ask(client) -> str:
         try:
-            return f"OK, {len(await Client(peer).agents())} agent(s) there"
+            return f"OK, {len(await client.agents())} agent(s) there"
         except (Unreachable, Busy, Refused) as exc:
             return f"NOT CONNECTED, {exc}"
 
     async def ask_all() -> list[str]:
-        return await asyncio.gather(*(ask(peer) for peer in config.peers.values()))
+        return await asyncio.gather(*(ask(client) for client in clients))
 
     answers, waiting = asyncio.run(ask_all()), hub.outbox_summary()
     for (label, peer), answer in zip(config.peers.items(), answers):

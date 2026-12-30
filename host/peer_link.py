@@ -28,7 +28,7 @@ import aiohttp
 from aiohttp import web
 
 from host import peers
-from hub.db import Hub, HubError
+from hub.db import Hub, HubError, now as hub_now
 
 PROTOCOL = 1
 TICK = 1.0
@@ -129,7 +129,9 @@ class Client:
         if data.get("protocol") != PROTOCOL:
             raise NotTrusted("the two PCs run versions of ORRERY that do not match: update both")
         rows = data.get("agents")
-        return [r for r in rows if isinstance(r, dict)][:MAX_AGENTS] if isinstance(rows, list) else []
+        if not isinstance(rows, list):  # Not "no agents": that would drop all we know of.
+            raise Busy("unexpected answer")
+        return rows[:MAX_AGENTS]
 
     async def deliver(self, mail: dict) -> list[str]:
         """Returns the recipients the other PC does not know."""
@@ -157,7 +159,8 @@ class PeerLink:
         self.tasks: dict[str, asyncio.Task] = {}
         self.failures: dict[str, int] = {}
         self.next_roster: dict[str, float] = {}
-        self.said: dict[str, str] = {}   # Last problem logged per PC, so that each is logged once.
+        # Last problem logged per PC and topic, so that each is logged once.
+        self.said: dict[tuple[str, str], str] = {}
         self.next_daily = 0.0
 
     async def run(self) -> None:
@@ -218,6 +221,7 @@ class PeerLink:
         signature = self.stamp()
         if signature == self.signature:
             return
+        broken = False
         try:
             config = peers.load(self.files[0])
             clients = ({label: Client(peer, self.files[1]) for label, peer in config.peers.items()}
@@ -226,7 +230,7 @@ class PeerLink:
             if isinstance(exc, OSError) and not isinstance(exc, (ssl.SSLError, FileNotFoundError)):
                 return  # Being replaced just now: read it on the next step.
             log(f"stopped, the pairing files cannot be used: {exc}")
-            config, clients = None, {}
+            config, clients, broken = None, {}, True
         await self.close()
         self.signature, self.config, self.clients = signature, config, clients
         self.failures.clear()
@@ -235,9 +239,10 @@ class PeerLink:
         self.next_open = self.next_daily = 0.0
         for label in clients:
             self.hub.outbox_wake(label)  # Joining again is how a trust problem gets fixed.
-        if config is not None:
-            for label in self.hub.known_peers():
-                if label not in config.peers:
+        if not broken:  # Without a peers.json, no PC is paired.
+            paired = config.peers if config else {}
+            for label in sorted({*self.hub.known_peers(), *self.hub.outbox_summary()}):
+                if label not in paired:
                     self.hub.forget_peer(label)
 
     def warn_expiry(self) -> None:
@@ -268,7 +273,7 @@ class PeerLink:
             self.say("", f"cannot listen on {config.ip}:{config.port} yet ({exc}); trying again")
             return
         self.runner = runner
-        self.said.pop("", None)
+        self.said.pop(("", ""), None)
         log(f"{config.label} listens on {config.ip}:{config.port} for {', '.join(config.peers)}")
 
     async def close_listener(self) -> None:
@@ -315,9 +320,9 @@ class PeerLink:
 
     # Delivery ---------------------------------------------------------------
 
-    def say(self, label: str, text: str) -> None:
-        if self.said.get(label) != text:
-            self.said[label] = text
+    def say(self, label: str, text: str, topic: str = "") -> None:
+        if self.said.get((label, topic)) != text:
+            self.said[label, topic] = text
             log(f"{label}: {text}" if label else text)
 
     async def exchange(self, label: str, client: Client) -> None:
@@ -326,23 +331,29 @@ class PeerLink:
         try:
             if now >= self.next_roster.get(label, 0.0):
                 self.next_roster[label] = now + self.roster
+                asked = hub_now()
                 try:
                     agents = await client.agents()
                     self.reachable(label)
-                    self.hub.sync_remote(label, agents)
+                    self.hub.sync_remote(label, agents,
+                                         complete_since=asked if len(agents) < MAX_AGENTS else None)
                 except (Busy, Refused, HubError) as exc:  # Mail may still work.
                     self.say(label, f"its list of agents could not be read: {exc}")
             for message_id in self.hub.outbox_due(label):
                 await self.deliver(label, client, message_id)
         except Unreachable as exc:
-            self.failures[label] = failures = self.failures.get(label, 0) + 1
-            delay = min(self.max_delay, self.first_delay * 2 ** min(failures - 1, 10))
-            self.hub.outbox_retry(label, str(exc), delay)
+            failures = self.failures.get(label, 0)
+            self.failures[label] = failures + 1
+            self.hub.outbox_retry(label, str(exc), self.delay(failures))
             self.say(label, str(exc))
+
+    def delay(self, failures: int) -> float:
+        """How long to wait after a failure that ``failures`` others came before."""
+        return min(self.max_delay, self.first_delay * 2 ** min(failures, 10))
 
     def reachable(self, label: str) -> None:
         if self.failures.pop(label, 0):
-            self.said.pop(label, None)
+            self.said.pop((label, ""), None)
             self.hub.outbox_wake(label)
             log(f"{label}: connected again")
 
@@ -350,9 +361,12 @@ class PeerLink:
         try:
             unknown = await client.deliver(self.hub.outbox_mail(message_id, label, self.config.label))
         except Busy as exc:
-            self.hub.outbox_retry(label, str(exc), self.max_delay, message_id)
+            delay = self.delay(self.hub.outbox_attempts(message_id, label))
+            self.hub.outbox_retry(label, str(exc), delay, message_id)
+            self.say(label, f"it could not take a message: {exc}; trying again", "mail")
         except Refused as exc:
             self.hub.outbox_fail(message_id, label, f"{label} refused it ({exc}).")
         else:
             self.reachable(label)
+            self.said.pop((label, "mail"), None)
             self.hub.outbox_done(message_id, label, unknown=unknown)

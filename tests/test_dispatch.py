@@ -339,6 +339,8 @@ class NoticeTest(unittest.TestCase):
         self.assertIn("3 new messages (from bob, carol)", notice(rows))
 
     def test_importance(self):
+        sender = "a" * 64 + "@" + "b" * 63
+        self.assertIn(sender, notice([dict(sender=sender, subject="s", importance="normal")]))
         self.assertIn("[urgent]", notice([dict(sender="a", subject="s", importance="urgent")]))
 
 

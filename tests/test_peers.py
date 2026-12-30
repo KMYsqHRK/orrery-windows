@@ -29,7 +29,7 @@ try:
     import cryptography  # noqa: F401
     from aiohttp import web
     from host import peers, programs
-    from host.peer_link import Client, NotTrusted, PeerLink, Unreachable
+    from host.peer_link import Busy, Client, NotTrusted, PeerLink, Unreachable
 except ImportError:  # pragma: no cover
     peers = None
 
@@ -98,11 +98,87 @@ class PeerHubTest(unittest.TestCase):
         bad = [dict(uid="1"), dict(thread_uid=None), dict(ts="yesterday"), dict(subject=" "),
                dict(body=None), dict(body="x" * (hub_db.MAX_BODY + 1)), dict(importance="max"),
                {"from": "eve@pc3"}, dict(to=[]), dict(to="alice"), dict(to=["a"] * 17),
+               dict(ts="2026-99-99T99:99:99.999Z"), dict(ts="2026-02-30T00:00:00.000Z"),
+               dict(others=""), dict(others=0), dict(others=False),
                dict(others=["bad name"])]
         for change in bad:
             with self.subTest(change=str(change)[:60]), self.assertRaises(HubError):
                 self.hub.receive("pc2", mail(**{"to": ["alice"], **change}))
         self.assertEqual(self.hub.recent(), [])
+        self.assertEqual(self.hub.receive("pc2", mail(to=["alice"], others=None))["accepted"], ["alice"])
+
+    def test_unpairing_during_a_send_leaves_nothing_queued(self):
+        other, real = Hub(self.path), hub_db.check_content
+
+        def unpair(*args):  # The last step before the names are looked up.
+            real(*args)
+            other.forget_peer("pc2")
+
+        try:
+            with mock.patch.object(hub_db, "check_content", unpair), self.assertRaises(HubError):
+                self.hub.send("alice", "bob@pc2", "s", "b")
+            # Once they are looked up, another process can no longer unpair until the mail is queued.
+            self.hub.sync_remote("pc2", [dict(name="bob")])
+            other.db.execute("PRAGMA busy_timeout=0")
+            insert, blocked = self.hub._insert, []
+
+            def try_unpair(*args, **kwargs):
+                with self.assertRaises(sqlite3.OperationalError):
+                    other.forget_peer("pc2")
+                blocked.append(True)
+                return insert(*args, **kwargs)
+
+            with mock.patch.object(self.hub, "_insert", try_unpair):
+                self.hub.send("alice", "bob@pc2", "s", "b")
+            self.assertEqual(blocked, [True])
+            other.forget_peer("pc2")
+            self.assertEqual(self.hub.outbox_summary(), {})
+        finally:
+            other.close()
+
+    def test_sync_skips_bad_entries(self):
+        self.hub.sync_remote("pc2", [None, "x", dict(), dict(name="no good"), dict(name="carol", program=7)])
+        self.assertEqual([a["name"] for a in self.hub.agents() if a["peer"]], ["Bob@pc2", "carol@pc2"])
+
+    def test_complete_list_drops_agents_that_are_gone(self):
+        def remote():
+            return [a["name"] for a in self.hub.agents() if a["peer"]]
+
+        later = hub_db.now(60)
+        self.hub.sync_remote("pc2", [dict(name="carol")])  # Not said to be complete.
+        self.hub.sync_remote("pc3", [dict(name="dave")])
+        self.assertEqual(remote(), ["Bob@pc2", "carol@pc2", "dave@pc3"])
+        self.hub.sync_remote("pc2", [dict(name="carol")], complete_since=hub_db.now(-60))
+        self.assertIn("Bob@pc2", remote())  # Heard from after the list was asked for.
+        self.hub.sync_remote("pc2", [dict(name="carol")], complete_since=later)
+        self.assertEqual(remote(), ["carol@pc2", "dave@pc3"])
+        self.hub.sync_remote("pc2", [dict(name="bob")], complete_since=later)
+        self.assertEqual(remote(), ["Bob@pc2", "dave@pc3"])
+
+    def test_outbox_mail_writes_only_for_an_old_thread(self):
+        sent = self.hub.send("alice", "bob@pc2", "s", "b")
+        with mock.patch.object(self.hub, "write", side_effect=AssertionError):
+            out = self.hub.outbox_mail(sent["id"], "pc2", "pc1")
+        self.hub.db.execute("UPDATE messages SET thread_uid=NULL")
+        renewed = self.hub.outbox_mail(sent["id"], "pc2", "pc1")["thread_uid"]
+        self.assertNotIn(renewed, (None, out["thread_uid"]))
+        self.assertEqual(self.hub.outbox_mail(sent["id"], "pc2", "pc1")["thread_uid"], renewed)
+
+    def test_attempts_count_only_the_message_itself(self):
+        sent = self.hub.send("alice", "bob@pc2", "s", "b")
+        self.hub.outbox_retry("pc2", "off", 0)
+        self.assertEqual(self.hub.outbox_attempts(sent["id"], "pc2"), 0)
+        self.hub.outbox_retry("pc2", "HTTP 500", 0, sent["id"])
+        self.assertEqual(self.hub.outbox_attempts(sent["id"], "pc2"), 1)
+
+    def test_newer_schema_is_refused_and_the_file_released(self):
+        path = Path(self.tmp.name) / "newer.db"
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute(f"PRAGMA user_version={hub_db.SCHEMA_VERSION + 1}")
+        with self.assertRaises(HubError) as caught:  # Holding the traceback keeps the Hub alive.
+            Hub(path)
+        path.unlink()
+        self.assertIn("newer", str(caught.exception))
 
     def test_failure_is_reported_once_to_the_sender(self):
         sent = self.hub.send("alice", "bob@pc2", "plan", "b")
@@ -288,6 +364,54 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(self.bodies(self.two, "bob"), ["once"])
 
+    async def test_busy_backs_off_and_is_logged_once(self):
+        await self.connect()
+        link, real, delays = self.one.link, self.one.hub.outbox_retry, []
+        link.first_delay, link.max_delay = 0.01, 0.05
+
+        def retry(peer, error, delay, message_id=None):
+            delays.append(delay)
+            real(peer, error, delay, message_id)
+
+        with mock.patch.object(Client, "deliver", side_effect=Busy("HTTP 500")), \
+                mock.patch.object(self.one.hub, "outbox_retry", retry), \
+                mock.patch("host.peer_link.log") as log:
+            self.one.hub.send("alice", "bob@pc2", "s", "late")
+            await until(lambda: len(delays) >= 4)
+        self.assertEqual(delays[:4], [0.01, 0.02, 0.04, 0.05])
+        self.assertEqual(sum("HTTP 500" in str(call) for call in log.call_args_list), 1)
+        await until(lambda: self.bodies(self.two, "bob") == ["late"])
+
+    async def test_removing_the_configuration_bounces_what_waits(self):
+        await self.connect()
+        await self.two.stop()
+        self.one.hub.send("alice", "bob@pc2", "s", "b")
+        path = self.one.state / "peers.json"
+        good = path.read_bytes()
+        path.write_bytes(b"{ broken")  # A mistake to repair, not an unpairing.
+        await until(lambda: self.one.link.config is None)
+        self.assertEqual(self.one.hub.known_peers(), ["pc2"])
+        self.assertIn("pc2", self.one.hub.outbox_summary())
+        path.write_bytes(good)
+        await until(lambda: self.one.link.config)
+        path.unlink()
+        [notice] = await until(lambda: self.one.hub.inbox("alice"))
+        self.assertIn("no longer paired", notice["body"])
+        self.assertEqual((self.one.hub.known_peers(), self.one.hub.outbox_summary()), ([], {}))
+
+    async def test_stranded_mail_bounces_on_reload(self):
+        self.one.hub.sync_remote("pc9", [dict(name="old")])
+        self.one.hub.send("alice", "old@pc9", "s", "b")
+        self.one.hub.db.execute("UPDATE agents SET gone=1 WHERE peer='pc9'")
+        self.one.start()
+        [notice] = await until(lambda: self.one.hub.inbox("alice"))
+        self.assertIn("old@pc9", notice["body"])
+
+    async def test_agents_no_longer_listed_disappear(self):
+        await self.connect()
+        self.one.hub.sync_remote("pc2", [dict(name="ghost")])
+        await until(lambda: [a["name"] for a in self.one.hub.agents() if a["peer"]] == ["bob@pc2"])
+
     async def test_unknown_agent_there_bounces(self):
         await self.connect()
         self.one.hub.sync_remote("pc2", [dict(name="ghost")])
@@ -442,8 +566,52 @@ class PairingTest(unittest.TestCase):
         self.assertIn("NOT CONNECTED, it does not answer", self.cli("pc1", "status", code=1))
         self.cli("pc2", "join", code, "--fingerprint", mark, code=1)  # Its own code.
         self.assertEqual(self.cli("pc2", "pair").strip().splitlines()[-1], code)  # Unchanged when repeated.
+        # Another port or name has to be joined again over there.
+        for change in (("--port", str(free_port())), ("--label", "desk")):
+            self.assertIn("join this code again on pc2", self.cli("pc1", "pair", *change))
+        self.assertNotIn("again on pc2", self.cli("pc1", "pair"))
+        identity = self.root / "pc1" / "peer-tls" / "identity.pem"
+        identity.write_text("damaged")
+        for action in ("status", "pair"):
+            said = self.cli("pc1", action, code=1)
+            self.assertIn("peer pair --renew", said)
+            self.assertNotIn("Traceback", said)
+        identity.unlink()
+        self.assertNotIn("Traceback", self.cli("pc1", "status", code=1))
         self.cli("pc1", "remove", "pc2")
         self.cli("pc1", "remove", "pc2", code=1)
+
+    def test_join_fails_before_asking_a_person(self):
+        self.cli("pc2", "pair", "--label", "pc2", "--ip", "127.0.0.1")
+        code = self.cli("pc2", "pair").strip().splitlines()[-1]
+        said = self.cli("pc1", "join", code, code=1)
+        self.assertIn("run 'peer pair' on this PC first", said)
+        self.assertNotIn("Fingerprint", said)
+        said = self.cli("pc2", "join", code, code=1)
+        self.assertIn("own code", said)
+        self.assertNotIn("Fingerprint", said)
+        said = self.cli("pc2", "join", code=1)  # Nobody at the keyboard.
+        self.assertIn("no pairing code was given", said)
+        self.cli("pc1", "pair", "--label", "pc1", "--ip", "127.0.0.1")
+        said = self.cli("pc1", "join", code, code=1)
+        self.assertIn("not confirmed", said)
+        self.assertNotIn("Traceback", said)
+
+    def test_load_rejects_unusable_dates(self):
+        with mock.patch.dict(os.environ, ORRERY_WIN_STATE=str(self.root)):
+            config, _ = peers.pair("pc1", "127.0.0.1")
+            for expires in ("soon", "2027-01-01T00:00:00", ""):  # The second has no time zone.
+                config.expires = expires
+                peers.save(config)
+                with self.subTest(expires=expires), self.assertRaises(peers.PeerError):
+                    peers.load()
+
+    def test_failed_write_leaves_no_key_behind(self):
+        path = self.root / "identity.pem"
+        path.write_bytes(b"old")
+        with mock.patch.object(peers.os, "replace", side_effect=OSError("disk")), self.assertRaises(OSError):
+            peers.write_atomic(path, b"secret")
+        self.assertEqual([(p.name, p.read_bytes()) for p in self.root.iterdir()], [("identity.pem", b"old")])
 
     def test_rejects_unusable_addresses(self):
         with mock.patch.dict(os.environ, ORRERY_WIN_STATE=str(self.root)):

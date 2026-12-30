@@ -676,12 +676,13 @@ async def track_conversations(manager, interval: float = 3.0):
 
 
 async def on_shutdown(app):
-    for name in ("dispatcher_task", "tracker_task", "peer_task"):
-        task = app[SETTINGS].get(name)
-        if task is not None:
-            task.cancel()
-    # Its listener must be closed, and hub.db left alone, before the hub goes.
-    await asyncio.gather(app[SETTINGS]["peer_task"], return_exceptions=True)
+    names = ("dispatcher_task", "tracker_task", "peer_task")
+    # Some are missing when startup failed halfway.
+    tasks = [task for task in map(app[SETTINGS].get, names) if task is not None]
+    for task in tasks:
+        task.cancel()
+    # The peer listener must be closed, and hub.db left alone, before the hub goes.
+    await asyncio.gather(*tasks, return_exceptions=True)
     await asyncio.get_running_loop().run_in_executor(None, app[MANAGER].stop_all)
 
 

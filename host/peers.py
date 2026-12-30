@@ -26,6 +26,7 @@ import os
 import re
 import socket
 import ssl
+import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -77,16 +78,21 @@ def identity_path() -> Path:
 
 def write_atomic(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(data)
-    for attempt in range(20):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:  # The host is reading the old file at this moment.
-            if attempt == 19:
-                raise
-            time.sleep(0.05)
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
+        for attempt in range(20):
+            try:
+                os.replace(name, path)
+                return
+            except PermissionError:  # The host is reading the old file at this moment.
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+    except BaseException:  # It may hold the private key: leave nothing behind.
+        Path(name).unlink(missing_ok=True)
+        raise
 
 
 def check_ip(value: object) -> str:
@@ -129,6 +135,8 @@ def load(path: Path | None = None) -> Config | None:
             config.peers[check_peer(label)] = Peer(
                 check_ip(row["ip"]), check_port(row["port"]), cert,
                 fingerprint(ssl.PEM_cert_to_DER_cert(cert)), str(row["expires"]))
+        for expires in (config.expires, *(peer.expires for peer in config.peers.values())):
+            days_left(expires)  # Raises unless it is a time with a time zone.
     except PeerError:
         raise
     except (KeyError, TypeError, AttributeError, HubError, ValueError) as exc:
@@ -182,8 +190,11 @@ def make_identity(ip: str, *, days: float = VALID_DAYS, path: Path | None = None
 
 def own_certificate() -> bytes:
     """This PC's certificate (DER), without the key beside it."""
-    text = identity_path().read_text(encoding="ascii")
-    return ssl.PEM_cert_to_DER_cert(text[text.index("-----BEGIN CERTIFICATE-----"):])
+    try:
+        text = identity_path().read_text(encoding="ascii")
+        return ssl.PEM_cert_to_DER_cert(text[text.index("-----BEGIN CERTIFICATE-----"):])
+    except (OSError, ValueError) as exc:
+        raise PeerError(f"this PC's certificate cannot be read ({exc}): run 'peer pair --renew'") from exc
 
 
 def days_left(expires: str) -> float:
@@ -289,8 +300,8 @@ def decode(code: str) -> tuple[str, Peer]:
                        cert.not_valid_after_utc.isoformat())
 
 
-def join(label: str, peer: Peer) -> list[str]:
-    """Register a PC; returns the older names of the same PC, which are dropped."""
+def check_join(label: str, peer: Peer) -> Config:
+    """The configuration, if that PC can be registered in it; PeerError if not."""
     config = load()
     if config is None:
         raise PeerError("run 'peer pair' on this PC first")
@@ -298,6 +309,12 @@ def join(label: str, peer: Peer) -> list[str]:
         raise PeerError("this is this PC's own code, or the other PC has the same name")
     if days_left(peer.expires) <= 0:
         raise PeerError("the code's certificate has expired; run 'peer pair' on the other PC again")
+    return config
+
+
+def join(label: str, peer: Peer) -> list[str]:
+    """Register a PC; returns the older names of the same PC, which are dropped."""
+    config = check_join(label, peer)
     renamed = [old for old, known in config.peers.items() if known.sha256 == peer.sha256 and old != label]
     for old in renamed:
         del config.peers[old]
