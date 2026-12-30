@@ -54,12 +54,12 @@ QUERIES = re.compile(r"\x1b\[[?>=]?\d*[nc]|\x1b\[\??u|\x1b\[\??\d*\$p|\x1b\[1[48
 CLEAR_SCROLLBACK = re.compile(r"\x1b\[3J")
 
 
-def clean_model(program: str, model: object) -> str | None:
+def clean_choice(program: str, model: object, effort: object) -> tuple[str | None, str | None]:
     adapter = adapters.find_adapter(program)
     if adapter is None:
-        return None
+        return None, None
     try:
-        return adapter.clean_model(model)
+        return adapter.clean_choice(model, effort)
     except ValueError as exc:
         raise HubError(str(exc)) from exc
 
@@ -113,6 +113,7 @@ class Agent:
     conversation: str | None = None  # Its own conversation, which RESUME reopens.
     extra_args: list[str] | None = None  # Per-agent CLI arguments (e.g. --model).
     model: str | None = None             # As the CLI names it; None: its default.
+    effort: str | None = None            # How hard it thinks; None: the CLI's default.
 
 
 class Session:
@@ -351,10 +352,10 @@ class Manager:
                  host_url: str | None = None, host_token: str | None = None, builder=None):
         self.queued: dict[str, int] = {}  # Pending notices per agent, set by the dispatcher.
         self.waiting: dict[str, str] = {}  # Why those notices wait.
-        # Per agent: whose it is, its conversation, the model, and whether that was read
+        # Per agent: whose it is, its conversation, (model, effort), and whether that was read
         # after it stopped. A scan runs beside remove() and create(), so it may still
         # write for an agent that is gone: the Agent itself tells it from a namesake.
-        self.models_used: dict[str, tuple[Agent, str | None, str | None, bool]] = {}
+        self.models_used: dict[str, tuple[Agent, str | None, tuple[str | None, str | None], bool]] = {}
         self.paused: set[str] = set()  # Agents whose wake budget ran out.
         self.loop, self.hub_db, self.host_url = loop, hub_db, host_url
         self.host_token = host_token
@@ -384,9 +385,9 @@ class Manager:
             except HubError:
                 agent.extra_args = None
             try:
-                agent.model = clean_model(agent.program, row.get("model"))
+                agent.model, agent.effort = clean_choice(agent.program, row.get("model"), row.get("effort"))
             except HubError:
-                agent.model = None
+                agent.model = agent.effort = None
             if agent.program in programs.PROGRAMS:
                 self.agents[agent.name.lower()] = agent
 
@@ -405,7 +406,8 @@ class Manager:
 
     def create(self, name: str, program: str, cwd: str, *, start: bool = False,
                resume: bool = False, rows: int = 30, cols: int = 120,
-               extra_args: list[str] | None = None, model: str | None = None) -> Agent:
+               extra_args: list[str] | None = None, model: str | None = None,
+               effort: str | None = None) -> Agent:
         """Add an agent to the roster; with ``start``, only once its terminal is up.
 
         A start that fails (the CLI is not installed, the process cannot be
@@ -418,11 +420,12 @@ class Manager:
         if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise HubError("folder must be an existing absolute path")
         cleaned_args = check_extra_args(extra_args)
-        cleaned_model = clean_model(program, model)
+        model, effort = clean_choice(program, model, effort)
         key = name.lower()
         if key in self.agents:
             raise HubError(f"an agent named {name} already exists")
-        agent = Agent(name, program, os.path.normpath(cwd), extra_args=cleaned_args, model=cleaned_model)
+        agent = Agent(name, program, os.path.normpath(cwd), extra_args=cleaned_args,
+                      model=model, effort=effort)
         self.agents[key] = agent  # start() finds the agent here.
         try:
             if start:
@@ -481,7 +484,7 @@ class Manager:
         if session.status == "running":
             return session
         launch = self.builder(agent.program, agent.name, resume=resume,
-                              conversation=agent.conversation, model=agent.model,
+                              conversation=agent.conversation, model=agent.model, effort=agent.effort,
                               hub_db=self.hub_db, host_url=self.host_url,
                               host_token=self.host_token, extra_args=agent.extra_args)
         session.start(launch, agent.cwd, rows, cols)
@@ -508,10 +511,10 @@ class Manager:
             adapter.track_conversations(self)
 
     def track_models(self) -> None:
-        """Note the model each agent really answers with (blocking).
+        """Note the model and effort each agent really answers with (blocking).
 
         It may differ from the one it was created with: that is often left
-        blank, and /model changes it.
+        blank, and /model or /effort changes it.
         """
         for key, agent in list(self.agents.items()):
             conversation, session = agent.conversation, self.sessions.get(key)
@@ -520,7 +523,7 @@ class Manager:
             if stopped and known and known[0] is agent and known[1] == conversation and known[3]:
                 continue  # Its transcript does not grow any more.
             adapter = adapters.find_adapter(agent.program)
-            model = adapter.model_used(conversation) if adapter else None
+            model = adapter.model_used(conversation) if adapter else (None, None)
             self.models_used[key] = (agent, conversation, model, stopped)
 
     def track_agy(self) -> None:
@@ -536,9 +539,9 @@ class Manager:
         for session in self.sessions.values():
             session.stop()
 
-    def _model_used(self, key: str, agent: Agent) -> str | None:
+    def _model_used(self, key: str, agent: Agent) -> tuple[str | None, str | None]:
         known = self.models_used.get(key)
-        return known[2] if known and known[0] is agent and known[1] == agent.conversation else None
+        return known[2] if known and known[0] is agent and known[1] == agent.conversation else (None, None)
 
     def snapshot(self) -> list[dict]:
         unread = {a["name"].lower(): a["unread"] for a in self.hub.agents()}
@@ -546,6 +549,7 @@ class Manager:
         for key, agent in self.agents.items():
             session = self.sessions.get(key)
             act = session.activity if session else "stopped"
+            model_used, effort_used = self._model_used(key, agent)
             attn_text = (activity.dialog_excerpt(session.screen_rows(), program=agent.program)
                          if session and session.status == "running" and act == "attention"
                          else None)
@@ -555,7 +559,7 @@ class Manager:
                             started_ts=session.started_ts if session else None,
                             last_output=session.last_output if session else None,
                             activity=act,
-                            model_used=self._model_used(key, agent),
+                            model_used=model_used, effort_used=effort_used,
                             attention_text=attn_text or None,
                             unread=unread.get(key, 0), queued=self.queued.get(key, 0),
                             waiting=self.waiting.get(key), paused=key in self.paused))

@@ -105,6 +105,8 @@ class BuildTest(unittest.TestCase):
                 launch = programs.build(program, "alice", resume=resume, model="some-model")
                 self.assertEqual(self.flag(launch, "--model"), "some-model")
             self.assertIsNone(self.flag(programs.build(program, "alice"), "--model"))
+            self.assertIsNone(self.flag(programs.build(program, "alice"), "--effort"))
+            self.assertEqual(self.flag(programs.build(program, "alice", effort="low"), "--effort"), "low")
 
     def test_agy_helper_subprocesses_use_no_window(self):
         from unittest import mock

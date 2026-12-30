@@ -321,7 +321,7 @@ async def state(request):
         agy_hub=app[SETTINGS].get("agy_hub"),
         adapters=adapter_meta,
         programs={m["id"]: m["available"] for m in adapter_meta},
-        opencode_models=opencode_meta["models"] if opencode_meta else [],
+        opencode_models=[m["id"] for m in opencode_meta["models"]] if opencode_meta else [],
         # xterm.js leaves reflow to ConPTY when it knows the Windows build.
         windows_build=sys.getwindowsversion().build if sys.platform == "win32" else None,
         hub_db=str(app[MANAGER].hub.path)))
@@ -349,7 +349,8 @@ async def create_agent(request):
                                start=bool(data.get("start", True)), resume=bool(data.get("resume")),
                                rows=int(data.get("rows") or 30), cols=int(data.get("cols") or 120),
                                extra_args=data.get("extra_args"),
-                               model=raw_model if isinstance(raw_model, str) else None)
+                               model=raw_model if isinstance(raw_model, str) else None,
+                               effort=data.get("effort"))
     except (HubError, FileNotFoundError, ValueError) as exc:
         return error(str(exc))
     except OSError as exc:

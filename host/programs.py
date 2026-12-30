@@ -62,7 +62,7 @@ def clean_environment(env: dict[str, str]) -> dict[str, str]:
 
 
 def build(program: str, name: str, *, resume: bool = False, conversation: str | None = None,
-          model: str | None = None, hub_db: str | None = None, host_url: str | None = None,
+          model: str | None = None, effort: str | None = None, hub_db: str | None = None, host_url: str | None = None,
           host_token: str | None = None,
           extra_args: list[str] | None = None) -> Launch:
     """The command line for one agent.
@@ -96,6 +96,7 @@ def build(program: str, name: str, *, resume: bool = False, conversation: str | 
         resume=resume,
         conversation=conversation,
         model=model,
+        effort=effort,
         hub_db=hub_db,
         host_url=host_url,
         host_token=host_token,

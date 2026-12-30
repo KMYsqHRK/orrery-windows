@@ -41,7 +41,8 @@ class AdapterRegistryTest(unittest.TestCase):
         claude_meta = adapters.CLAUDE.to_metadata(available=False)
         self.assertTrue(claude_meta["supports_history"])
         self.assertTrue(claude_meta["supports_model"])
-        self.assertIn("opus", claude_meta["models"])
+        self.assertIn("opus", [m["id"] for m in claude_meta["models"]])
+        self.assertIn("medium", claude_meta["efforts"])
         self.assertEqual(claude_meta["image_paste_key"], "\x1bv")
         self.assertTrue(claude_meta["intercept_ctrl_v"])
 
@@ -54,6 +55,7 @@ class AdapterRegistryTest(unittest.TestCase):
         oc_meta = adapters.OPENCODE.to_metadata(available=False)
         self.assertFalse(oc_meta["supports_history"])
         self.assertTrue(oc_meta["supports_model"])
+        self.assertEqual(oc_meta["efforts"], [])
         self.assertIsNone(oc_meta["image_paste_key"])
         self.assertFalse(oc_meta["intercept_ctrl_v"])
 
@@ -64,15 +66,18 @@ class AdapterRegistryTest(unittest.TestCase):
 
         agy = AgyAdapter()
         self.assertEqual(agy.available_models(), [])
-        listing = "Fetching available models...\ngemini-a-high\tGemini A (High)\nclaude-b\tClaude B\nclaude-b\tagain\n"
+        listing = ("Fetching available models...\ngemini-a-high\tGemini A (High)\ngemini-a-low\tGemini A (Low)\n"
+                   "gemini-a-xhigh\tGemini A (XHigh)\norchestrator-b\tOrchestrator (B)\norchestrator-b\tagain\n")
+        models = [dict(id="gemini-a", label="Gemini A", efforts=["low", "high", "xhigh"]),
+                  dict(id="orchestrator-b", label="Orchestrator (B)", efforts=[])]
         run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=listing))
         with mock.patch.object(agy, "find_executable", return_value="agy.exe"):
             self.assertTrue(agy.refresh_models(runner=run))
-            self.assertEqual(agy.available_models(), ["gemini-a-high", "claude-b"])
+            self.assertEqual(agy.available_models(), models)
             for failing in (mock.Mock(side_effect=OSError), mock.Mock(return_value=mock.Mock(returncode=1, stdout="")),
                             mock.Mock(return_value=mock.Mock(returncode=0, stdout="please sign in"))):
                 self.assertFalse(agy.refresh_models(runner=failing))
-        self.assertEqual(agy.available_models(), ["gemini-a-high", "claude-b"])
+        self.assertEqual(agy.available_models(), models)
         with mock.patch.object(agy, "find_executable", return_value=None):
             self.assertFalse(agy.refresh_models(runner=run))
 
@@ -120,11 +125,14 @@ class AdapterRegistryTest(unittest.TestCase):
             return dict(type="PLANNER_RESPONSE", content="hi", model=model)
 
         cases = [
-            (adapters.CLAUDE, [claude("claude-a"), claude("claude-b", tool=True)], "claude-b"),
-            (adapters.CLAUDE, [claude("claude-a"), claude("<synthetic>")], "claude-a"),
-            (adapters.CLAUDE, [dict(claude("claude-sub"), isSidechain=True)], None),
-            (adapters.AGY, [agy("gemini-a"), agy("gemini-b")], "gemini-b"),
-            (adapters.AGY, [dict(type="PLANNER_RESPONSE", content="an older agy")], None),
+            (adapters.CLAUDE, [claude("claude-a"), claude("claude-b", tool=True)], ("claude-b", None)),
+            (adapters.CLAUDE, [dict(claude("claude-a"), effort="low"), claude("<synthetic>")], ("claude-a", "low")),
+            (adapters.CLAUDE, [dict(claude("claude-a"), effort="low"), dict(claude("claude-a", tool=True), effort="max")],
+             ("claude-a", "max")),
+            (adapters.CLAUDE, [dict(claude("claude-sub"), isSidechain=True)], (None, None)),
+            (adapters.AGY, [agy("gemini-a-low"), agy("gemini-b-high")], ("gemini-b", "high")),
+            (adapters.AGY, [agy("gemini-orchestrator")], ("gemini-orchestrator", None)),
+            (adapters.AGY, [dict(type="PLANNER_RESPONSE", content="an older agy")], (None, None)),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             for i, (adapter, records, expected) in enumerate(cases):
@@ -132,8 +140,33 @@ class AdapterRegistryTest(unittest.TestCase):
                 path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
                 with self.subTest(i=i), mock.patch.object(adapter, "transcript_path", return_value=path):
                     self.assertEqual(adapter.model_used("any"), expected)
-        self.assertIsNone(adapters.CLAUDE.model_used(None))
-        self.assertIsNone(adapters.OPENCODE.model_used("ses_1"))
+        self.assertEqual(adapters.CLAUDE.model_used(None), (None, None))
+        self.assertEqual(adapters.OPENCODE.model_used("ses_1"), (None, None))
+
+    def test_model_and_effort_are_chosen_apart(self):
+        from unittest import mock
+
+        from host.adapters.agy import AgyAdapter
+
+        claude = adapters.CLAUDE.clean_choice
+        self.assertEqual(claude("opus", "High"), ("opus", "high"))
+        self.assertEqual(claude("", "low"), (None, "low"))
+        self.assertEqual(claude("claude-x", None), ("claude-x", None))
+        for effort in ("turbo", "--resume"):
+            with self.assertRaises(ValueError):
+                claude("opus", effort)
+        with self.assertRaises(ValueError):
+            adapters.OPENCODE.clean_choice("ollama/x", "high")
+
+        agy = AgyAdapter()
+        with mock.patch.object(agy, "_models", [dict(id="gemini-a", label="A", efforts=["low", "xhigh"]),
+                                                dict(id="orchestrator", label="O", efforts=[])]):
+            self.assertEqual(agy.clean_choice("gemini-a", "xhigh"), ("gemini-a", "xhigh"))
+            self.assertEqual(agy.clean_choice("gemini-a-low", None), ("gemini-a", "low"))
+            self.assertEqual(agy.clean_choice("gemini-a-low", "xhigh"), ("gemini-a", "xhigh"))
+            for model, effort in (("gemini-a", "high"), ("orchestrator", "low")):
+                with self.assertRaises(ValueError):
+                    agy.clean_choice(model, effort)
 
     def test_model_name_cannot_be_an_option(self):
         self.assertEqual(adapters.CLAUDE.clean_model(" opus "), "opus")

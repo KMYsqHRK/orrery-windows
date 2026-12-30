@@ -115,6 +115,7 @@ function same(a, b) { return a != null && b != null && a.toLowerCase() === b.toL
 function current() { return state.agents.find((a) => same(a.name, selected)) || null; }
 /** The model an agent answers with, else the one it was created with. */
 function modelOf(agent) { return agent.model_used || agent.model || ''; }
+function effortOf(agent) { return agent.effort_used || agent.effort || ''; }
 function shortModel(agent) { return modelOf(agent).split('/').pop() || modelOf(agent); }
 function agentNamed(name) { return state.agents.find((a) => same(a.name, name)) || null; }
 // Agents on paired PCs, named bob@pc2. There is nothing to run or select here, only mail.
@@ -229,8 +230,10 @@ function renderRoster() {
     if (agent.unread) badges.append(el('span', {className: 'badge', textContent: agent.unread, title: '未読メール'}));
     const engineRow = el('span', {className: 'chips-row'},
       styledChip(agent.program, engineLabel(agent.program)));
-    if (modelOf(agent)) {
-      engineRow.append(el('span', {className: 'chip', textContent: shortModel(agent), title: `モデル: ${modelOf(agent)}`}));
+    if (modelOf(agent) || effortOf(agent)) {
+      engineRow.append(el('span', {className: 'chip model',
+        title: `モデル: ${modelOf(agent) || '既定'}${effortOf(agent) ? ` · エフォート: ${effortOf(agent)}` : ''}`},
+      el('span', {textContent: shortModel(agent) || '既定'}), OrreryLauncher.pips(effortOf(agent))));
     }
     const nameRow = el('span', {className: 'cname-row'},
       el('span', {className: 'cname', textContent: agent.name}),
@@ -327,7 +330,7 @@ function renderStage() {
     copyBtn.setAttribute('aria-label', `${agent.name} をコピー`);
   }
   $('stage-meta').textContent = agent
-    ? [programLabel(agent.program), modelOf(agent), ACTIVITY[stateOf(agent)] || stateOf(agent), agent.cwd]
+    ? [programLabel(agent.program), modelOf(agent), effortOf(agent), ACTIVITY[stateOf(agent)] || stateOf(agent), agent.cwd]
       .filter(Boolean).join(' · ')
     : '';
   const running = agent && agent.status === 'running';
@@ -679,42 +682,6 @@ miniGraph.start();
 
 // State ------------------------------------------------------------------
 
-let lastAdaptersSig = '';
-let lastModelsSig = '';
-function renderAdapters() {
-  const list = adapterList();
-  const sig = list.map((a) => `${a.id}:${a.label}`).join('\n');
-  const form = $('create-form');
-  if (form && sig && sig !== lastAdaptersSig) {
-    lastAdaptersSig = sig;
-    const selectEl = form.elements.program;
-    const prev = selectEl.value;
-    selectEl.replaceChildren(...list.map((a) => el('option', {value: a.id, textContent: a.label})));
-    if (prev && list.some((a) => a.id === prev)) selectEl.value = prev;
-  }
-  syncModelField();
-}
-
-function syncModelField() {
-  const form = $('create-form');
-  const field = $('model-field');
-  if (!form || !field) return;
-  const adapter = adapterOf(form.elements.program.value);
-  const supported = Boolean(adapter && adapter.supports_model);
-  field.hidden = !supported;
-  if (!supported) return;
-  const input = form.elements.model;
-  if (input) input.placeholder = adapter.model_placeholder || '';
-  const hint = $('model-hint');
-  if (hint) hint.textContent = adapter.model_hint || '';
-  const models = Array.isArray(adapter.models) ? adapter.models : [];
-  const sig = `${adapter.id}\n${models.join('\n')}`;
-  if (sig === lastModelsSig) return;
-  lastModelsSig = sig;
-  const datalist = $('model-options');
-  if (datalist) datalist.replaceChildren(...models.map((m) => el('option', {value: m})));
-}
-
 async function refresh() {
   if (reorderPending) return;
   const seq = ++stateSeq;
@@ -739,7 +706,7 @@ async function refresh() {
   }
   if (selected && !current()) selected = null;
   if (!selected && state.agents.length) selected = state.agents[0].name;
-  renderAdapters();
+  launcher.update(state);
   renderSummary();
   renderRoster();
   renderStage();
@@ -766,57 +733,21 @@ function showNotice(text, label, action) {
 
 $('filter').addEventListener('input', renderRoster);
 
-$('new-agent').addEventListener('click', () => {
-  $('create-error').hidden = true;
-  syncModelField();
-  $('create').showModal();
-});
-
-$('create-form').elements.program.addEventListener('change', () => {
-  $('create-form').elements.model.value = '';  // Another CLI does not know that model.
-  syncModelField();
-});
-
-$('create-form').addEventListener('submit', async (event) => {
-  if (event.submitter && event.submitter.value === 'cancel') return;
-  event.preventDefault();
-  const form = new FormData(event.target);
-  try {
+const launcher = OrreryLauncher.mount($('create'), {
+  async create(values) {
     // A blank name is fine: the host then picks a scientist's name.
-    const created = await api('POST', '/api/agents', {
-      name: form.get('name').trim(), program: form.get('program'), cwd: form.get('cwd').trim(),
-      model: (form.get('model') || '').trim(),
-      resume: form.get('resume') === 'on', start: true, ...size(),
-    });
-    $('create').close();
-    event.target.reset();
-    syncModelField();
+    const created = await api('POST', '/api/agents', {...values, start: true, ...size()});
     selected = created.name;
-    await refresh();
-  } catch (error) {
-    $('create-error').textContent = error.message;
-    $('create-error').hidden = false;
-  }
+    refresh();
+  },
+  // The host opens Windows' own folder dialog on this desktop (a page cannot
+  // learn a folder's full path itself). It starts from what is typed, else the
+  // folder of the agent on stage.
+  async pickFolder(typed) {
+    return (await api('POST', '/api/pick-folder', {initial: typed || (current() || {}).cwd || ''})).path;
+  },
 });
-
-// 参照…: the host opens Windows' own folder dialog on this desktop (a page
-// cannot learn a folder's full path itself). It starts from what is typed,
-// else the folder of the agent on stage.
-$('browse').addEventListener('click', async () => {
-  const input = $('create-form').elements.cwd;
-  const button = $('browse');
-  button.disabled = true;
-  $('create-error').hidden = true;
-  try {
-    const {path} = await api('POST', '/api/pick-folder', {initial: input.value.trim() || (current() || {}).cwd || ''});
-    if (path) input.value = path;
-  } catch (error) {
-    $('create-error').textContent = error.message;
-    $('create-error').hidden = false;
-  } finally {
-    button.disabled = false;
-  }
-});
+$('new-agent').addEventListener('click', () => launcher.open());
 
 async function act(path, body) {
   try { await api('POST', path, body); } catch (error) { alert(error.message); }

@@ -86,7 +86,7 @@ window.OrreryGraph = (function () {
             name: a.name, group: '', portrait: a.portrait, provider: provider(a.program),
             work: activity === 'busy' || activity === 'starting', ask: activity === 'attention',
             off: a.status !== 'running', note: (a.cwd || '').split(/[\\/]/).filter(Boolean).pop() || '',
-            model: (a.model_used || a.model || '').split('/').pop() || a.model_used || a.model || '',
+            model: [(a.model_used || a.model || '').split('/').pop() || a.model_used || a.model, a.effort_used || a.effort].filter(Boolean).join(' · '),
           });
         }
         for (const a of state.remote_agents || []) {
@@ -248,7 +248,7 @@ window.OrreryGraph = (function () {
       parts.push(svg('text', {class: 'og-name', y: r + size.font * 1.35, 'font-size': size.font}, short(bare(agent.name), size.chars)));
       if (large) {
         [agent.model, agent.note].filter(Boolean).forEach((text, i) => {
-          parts.push(svg('text', {class: 'og-note', y: r + size.font * (2.4 + i * .95), 'font-size': size.font * .74}, short(text, 22)));
+          parts.push(svg('text', {class: 'og-note', y: r + size.font * (2.4 + i * .95), 'font-size': size.font * .74}, short(text, 26)));
         });
       }
       node.el.replaceChildren(...parts);

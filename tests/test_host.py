@@ -335,22 +335,41 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         from host.server import MANAGER
 
         manager = self.app[MANAGER]
-        agent = manager.create("alice", "claude", self.tmp.name, model="opus")
+        agent = manager.create("alice", "claude", self.tmp.name, model="opus", effort="low")
         agent.conversation = "one"
 
         async def shown():
             async with self.http.get(self.base + "/api/state") as response:
                 (row,) = (await response.json())["agents"]
-            return row["model"], row["model_used"]
+            return row["model"], row["effort"], row["model_used"], row["effort_used"]
 
-        self.assertEqual(await shown(), ("opus", None))  # It has not answered yet.
-        with mock.patch("host.adapters.CLAUDE.model_used", return_value="claude-x") as used:
+        self.assertEqual(await shown(), ("opus", "low", None, None))  # It has not answered yet.
+        with mock.patch("host.adapters.CLAUDE.model_used", return_value=("claude-x", "high")) as used:
             manager.track_models()
             manager.track_models()
         self.assertEqual(used.call_count, 1)  # Stopped: read once.
-        self.assertEqual(await shown(), ("opus", "claude-x"))
+        self.assertEqual(await shown(), ("opus", "low", "claude-x", "high"))
         agent.conversation = "two"
-        self.assertEqual(await shown(), ("opus", None))
+        self.assertEqual(await shown(), ("opus", "low", None, None))
+
+    async def test_effort_is_kept_for_the_next_start(self):
+        from host.server import MANAGER
+        from host.sessions import Manager
+
+        status, _ = await self.post("/api/agents", dict(name="alice", program="claude", cwd=self.tmp.name,
+                                                        model="opus", effort="low"))
+        self.assertEqual(status, 200)
+        self.assertEqual((self.launches[-1][2]["model"], self.launches[-1][2]["effort"]), ("opus", "low"))
+        for program, effort in (("claude", "turbo"), ("opencode", "low")):
+            status, answer = await self.post("/api/agents", dict(name="bob", program=program, cwd=self.tmp.name,
+                                                                 effort=effort))
+            self.assertEqual(status, 400, answer)
+        manager = self.app[MANAGER]
+        again = Manager(manager.loop, hub_db=manager.hub_db)
+        try:
+            self.assertEqual((again.agents["alice"].model, again.agents["alice"].effort), ("opus", "low"))
+        finally:
+            again.hub.close()
 
     async def test_the_last_answer_before_a_stop_still_tells_its_model(self):
         from types import SimpleNamespace
@@ -361,13 +380,13 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         manager = self.app[MANAGER]
         manager.create("alice", "claude", self.tmp.name)
         session = manager.sessions["alice"] = SimpleNamespace(status="running", stop=lambda: None)
-        with mock.patch("host.adapters.CLAUDE.model_used", side_effect=[None, "claude-x"]) as used:
+        with mock.patch("host.adapters.CLAUDE.model_used", side_effect=[(None, None), ("claude-x", None)]) as used:
             manager.track_models()
             session.status = "exited"  # It answered and stopped since that scan.
             manager.track_models()
             manager.track_models()
         self.assertEqual(used.call_count, 2)
-        self.assertEqual(manager.models_used["alice"][2], "claude-x")
+        self.assertEqual(manager.models_used["alice"][2], ("claude-x", None))
         manager.sessions.pop("alice")
 
     async def test_a_new_agent_does_not_take_over_its_namesakes_model(self):
@@ -381,14 +400,14 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         def replaced_meanwhile(conversation):
             manager.remove("alice")
             manager.create("alice", "claude", self.tmp.name)
-            return "claude-old"
+            return "claude-old", None
 
         with mock.patch("host.adapters.CLAUDE.model_used", side_effect=replaced_meanwhile):
             manager.track_models()
-        self.assertIsNone(manager._model_used("alice", manager.agents["alice"]))
-        with mock.patch("host.adapters.CLAUDE.model_used", return_value="claude-new"):
+        self.assertEqual(manager._model_used("alice", manager.agents["alice"]), (None, None))
+        with mock.patch("host.adapters.CLAUDE.model_used", return_value=("claude-new", None)):
             manager.track_models()
-        self.assertEqual(manager._model_used("alice", manager.agents["alice"]), "claude-new")
+        self.assertEqual(manager._model_used("alice", manager.agents["alice"]), ("claude-new", None))
         manager.remove("alice")
         self.assertNotIn("alice", manager.models_used)
 

@@ -130,15 +130,17 @@ def _append_record(items: list[dict], raw: str) -> None:
         model = str(msg.get("model") or "")
         if model.startswith("<"):
             model = ""  # "<synthetic>": Claude Code wrote this itself, an error say.
+        effort = str(rec.get("effort") or "")
         if not text and tools and items and items[-1]["role"] == "assistant":
             items[-1]["tools"].extend(tools)
-            items[-1]["model"] = model or items[-1].get("model", "")
+            if model:
+                items[-1].update(model=model, effort=effort)
             if ts:
                 items[-1]["ts"] = ts
         else:
             clipped, truncated = clip_history_text(text) if text else ("", False)
             items.append({"role": "assistant", "text": clipped, "tools": tools, "ts": ts,
-                          "truncated": truncated, "model": model})
+                          "truncated": truncated, "model": model, "effort": effort})
 
 
 def read_claude_history(session_id: str, *, limit: int = 80, path: Path | None = None) -> list[dict]:
@@ -166,16 +168,17 @@ class ClaudeAdapter(AgentAdapter):
     }
     exe_env = "ORRERY_CLAUDE"
     supports_model = True
-    model_placeholder = "空欄なら既定（例: opus）"
-    model_hint = "opus などの別名は、その系列の最新モデルです。claude- で始まる正式名も使えます。"
+    model_placeholder = "モデルを探す・正式名を入力（claude-…）"
+    model_hint = "どれも、その系列の最新モデルです。"
+    efforts = ("low", "medium", "high", "xhigh", "max")
     supports_history = True
     image_paste_key = "\x1bv"
     intercept_ctrl_v = True
     cli_exe_names = frozenset({"claude.exe"})
     client_keywords = ("claude",)
 
-    def available_models(self) -> list[str]:
-        return list(MODEL_ALIASES)
+    def available_models(self) -> list[dict]:
+        return [dict(id=name, label=name.capitalize(), efforts=list(self.efforts)) for name in MODEL_ALIASES]
 
     def build_launch(self, exe: str, ctx: LaunchContext) -> Launch:
         mcp = ctx.folder / "mcp.json"
@@ -202,6 +205,8 @@ class ClaudeAdapter(AgentAdapter):
             argv += ["--session-id", conversation]
         if ctx.model:
             argv += ["--model", ctx.model]
+        if ctx.effort:
+            argv += ["--effort", ctx.effort]
         return Launch(argv=argv + list(ctx.extra_args or []), env=ctx.env, conversation=conversation)
 
     def transcript_path(self, conversation_id: str) -> Path | None:
