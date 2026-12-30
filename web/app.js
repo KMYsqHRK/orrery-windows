@@ -867,7 +867,7 @@ function makeResizer(resizer, {pane, property, storage, axis, sign, standard, mi
     root.style.setProperty(property, `${value}px`);
     return value;
   };
-  const restore = () => { if (saved() >= min) apply(saved()); };
+  const restore = () => apply(saved() >= min ? saved() : standard);  // NaN and 0 are not.
   const stop = (event) => {
     if (!drag || event.pointerId !== drag.id) return;
     resizer.classList.remove('dragging');
@@ -877,7 +877,7 @@ function makeResizer(resizer, {pane, property, storage, axis, sign, standard, mi
   };
 
   resizer.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || drag) return;
+    if (event.button !== 0 || document.body.classList.contains('resizing')) return;  // One at a time.
     event.preventDefault();
     drag = {id: event.pointerId, from: at(event), size: size(), last: null};
     resizer.classList.add('dragging');
@@ -889,6 +889,7 @@ function makeResizer(resizer, {pane, property, storage, axis, sign, standard, mi
   });
   resizer.addEventListener('pointerup', stop);
   resizer.addEventListener('pointercancel', stop);
+  resizer.addEventListener('lostpointercapture', stop);  // E.g. hidden by a narrower window.
   resizer.addEventListener('dblclick', () => {
     localStorage.removeItem(storage);
     apply(standard);
