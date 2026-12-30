@@ -4,6 +4,7 @@
   --theme-ink-rgb:236 229 214;
   --head-h:49px;
   --mail-w:300px;
+  --graph-h:190px;
   --bg:#0b0d11;
   --panel:#111419;
   --panel-2:#161a21;
@@ -49,7 +50,12 @@ button,input,select,textarea{font:inherit;color:inherit}
 .resizer::after{content:"";position:absolute;top:0;bottom:0;left:50%;width:1px;transform:translateX(-50%);background:var(--hair);transition:background-color .12s,width .12s}
 .resizer:hover::after,.resizer.dragging::after,.resizer:focus-visible::after{width:2px;background:var(--amber)}
 .resizer:focus-visible{outline:none}
-body.resizing{cursor:col-resize;user-select:none}
+.resizer.y{flex:none;height:7px;cursor:row-resize}
+.resizer.y::after{top:50%;bottom:auto;left:0;right:0;width:auto;height:1px;transform:translateY(-50%);transition:background-color .12s,height .12s}
+.resizer.y:hover::after,.resizer.y.dragging::after,.resizer.y:focus-visible::after{width:auto;height:2px}
+body.resizing{user-select:none}
+body.resizing.x{cursor:col-resize}
+body.resizing.y{cursor:row-resize}
 .head{height:var(--head-h);flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;
   border-bottom:1px solid var(--hair);color:var(--ink-dim);letter-spacing:.16em;font-size:10px}
 .roster,.mail{background:var(--panel)}
@@ -164,7 +170,11 @@ body.resizing{cursor:col-resize;user-select:none}
 .composer .send{display:flex;flex-direction:column;justify-content:center;gap:8px}
 
 /* Mail ------------------------------------------------------------------ */
-.mini-graph{height:190px;flex:none;border-bottom:1px solid var(--hair)}
+.mini-graph{position:relative;height:var(--graph-h);flex:none;overflow:hidden}
+.mini-graph svg{height:100%}
+.mini-expand{position:absolute;top:6px;right:6px;width:26px;height:24px;padding:0;border:1px solid var(--hair);border-radius:6px;
+  background:rgb(11 13 17 / .7);color:var(--ink-dim);font-size:14px;line-height:1;cursor:pointer}
+.mini-expand:hover,.mini-expand:focus-visible{color:var(--amber);border-color:var(--amber);outline:none}
 .planetarium{width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;
   background:radial-gradient(circle at 50% 45%,#12161e,var(--bg) 70%);overflow:hidden}
 .planetarium[open]{display:flex;flex-direction:column}
@@ -206,6 +216,7 @@ dialog .field-hint{font-size:10px;color:var(--ink-faint);line-height:1.4}
   .top .sub,.top .clock{display:none}
   .layout{grid-template-columns:1fr;flex:none}
   .resizer{display:none}
+  .mini-graph{height:190px;border-bottom:1px solid var(--hair)}
   .pane{border-right:0;border-bottom:1px solid var(--hair)}
   .roster .cards{flex-direction:row;overflow-x:auto;overflow-y:hidden;padding:8px 10px}
   .roster .card{flex:0 0 210px}
