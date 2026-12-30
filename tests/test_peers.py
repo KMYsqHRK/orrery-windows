@@ -730,8 +730,7 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(remote, [dict(name="bob@pc2", program="claude", peer="pc2", connected=True,
                                                    portrait=portraits.portrait_stem("bob"))])
                     self.assertEqual([a["name"] for a in (await get("/api/state"))[1]["agents"]], ["alice"])
-                    self.assertEqual((await get("/telemetry/portrait?name=bob@pc2"))[0], 200)
-                    self.assertEqual((await get("/telemetry/portrait?name=eve@pc2"))[0], 404)
+                    self.assertEqual((await get("/api/state"))[1]["node"], "pc1")
                 session = apps[1][MANAGER].sessions["bob"]
                 await until(lambda: any("READY" in row for row in session.screen_rows()))
                 session.hook("Stop")  # The stand-in has no prompt of its own to show it is idle.

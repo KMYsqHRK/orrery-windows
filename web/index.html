@@ -10,7 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/vendor/xterm-5.5.0/xterm.css">
 <link rel="stylesheet" href="/web/app.css">
-<link rel="stylesheet" href="/bridge/orrery_view.css">
+<link rel="stylesheet" href="/web/graph.css">
 </head>
 <body>
 <header class="top">
@@ -66,11 +66,23 @@
   <div id="mail-resizer" class="resizer" role="separator" aria-orientation="vertical" aria-label="右ペインの幅を調整" tabindex="0" title="ドラッグで幅を調整（ダブルクリックで既定に戻す）"></div>
   <aside class="pane mail">
     <div class="head"><span>AGENT MAIL</span><span id="mail-count" class="meta"></span></div>
-    <svg class="miniorrery" viewBox="0 0 280 120" id="orrery"></svg>
+    <svg id="orrery" class="mini-graph" aria-label="エージェントの関係図"></svg>
     <div id="chips" class="chips"></div>
     <ul id="mail" class="mail-list"></ul>
   </aside>
 </main>
+
+<dialog id="planetarium" class="planetarium" aria-label="Planetarium">
+  <div class="planetarium-bar">
+    <h2>PLANETARIUM</h2>
+    <div id="planetarium-legend" class="og-legend"></div>
+    <div class="spacer"></div>
+    <button type="button" id="planetarium-reset" class="btn" title="拡大・移動を元に戻す">全体を表示</button>
+    <button type="button" id="planetarium-close" class="btn">CLOSE</button>
+  </div>
+  <svg id="planetarium-graph" aria-label="エージェントとメールの図"></svg>
+  <p class="planetarium-hint">ドラッグで移動 · ホイールで拡大・縮小 · エージェントはつまんで動かせます</p>
+</dialog>
 
 <dialog id="create">
   <form method="dialog" id="create-form">
@@ -102,9 +114,7 @@
 <script src="/vendor/xterm-5.5.0/xterm.js"></script>
 <script src="/vendor/addon-fit-0.10.0/addon-fit.js"></script>
 <script src="/vendor/addon-web-links-0.11.0/addon-web-links.js"></script>
+<script src="/web/graph.js"></script>
 <script src="/web/app.js"></script>
-<!-- The original cockpit's graph, unchanged, through the Windows adapter. -->
-<script src="/web/oc.js"></script>
-<script src="/bridge/orrery_view.js"></script>
 </body>
 </html>

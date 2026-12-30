@@ -11,6 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/web/mobile.css">
+<link rel="stylesheet" href="/web/graph.css">
 </head>
 <body>
 <header class="m-top">
@@ -88,6 +89,15 @@
     <ul id="m-mail-list" class="m-mail-list"></ul>
     <p id="m-mail-empty" class="m-empty" hidden>まだメールがありません。</p>
   </section>
+
+  <!-- PLANETARIUM TAB -->
+  <section id="tab-planet" class="m-panel m-planet" hidden>
+    <div class="m-planet-bar">
+      <div id="m-legend" class="og-legend"></div>
+      <button type="button" id="m-planet-reset" class="m-btn">全体を表示</button>
+    </div>
+    <svg id="m-planet-graph" aria-label="エージェントとメールの図"></svg>
+  </section>
 </main>
 
 <nav class="m-nav" aria-label="メニュー">
@@ -101,6 +111,9 @@
   <button type="button" class="m-nav-btn" data-tab="mail">
     <span class="m-nav-label">MAIL</span>
     <span id="m-badge-mail" class="m-badge" hidden></span>
+  </button>
+  <button type="button" class="m-nav-btn" data-tab="planet" aria-label="Planetarium">
+    <span class="m-nav-label">PLANET</span>
   </button>
 </nav>
 
@@ -128,6 +141,7 @@
   </form>
 </dialog>
 
+<script src="/web/graph.js"></script>
 <script src="/web/mobile.js"></script>
 </body>
 </html>
