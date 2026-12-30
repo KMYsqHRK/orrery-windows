@@ -159,8 +159,14 @@ body{display:flex;flex-direction:column}
 
 .m-empty{margin:auto;padding:24px;text-align:center;color:var(--ink-faint);line-height:1.7}
 
+/* Planetarium */
+.m-planet{position:relative;background:radial-gradient(circle at 50% 45%,#12161e,var(--bg) 70%)}
+.m-planet svg{flex:1;min-height:0;overflow:visible}
+.m-planet-bar{position:relative;z-index:1;flex:none;display:flex;align-items:center;gap:10px;padding:10px 12px}
+.m-planet-bar .og-legend{flex:1}
+
 /* Bottom nav */
-.m-nav{flex:none;display:grid;grid-template-columns:repeat(3,1fr);background:var(--panel);
+.m-nav{flex:none;display:grid;grid-template-columns:repeat(4,1fr);background:var(--panel);
   border-top:1px solid var(--hair);padding-bottom:env(safe-area-inset-bottom)}
 .m-nav-btn{position:relative;background:transparent;border:0;padding:12px 6px;display:flex;align-items:center;justify-content:center;gap:6px;
   font-family:var(--mono);font-size:11px;letter-spacing:.12em;color:var(--ink-dim);cursor:pointer}

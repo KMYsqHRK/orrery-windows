@@ -51,10 +51,6 @@ WEB = WINDOWS / "web"
 VENDOR = REPO / "bridge" / "vendor"
 ICONS = REPO / "bridge" / "assets"
 PORTRAITS = portraits.PORTRAITS  # Licenses per image: CREDITS.md.
-# Files of the original cockpit (bridge/) that this page loads unchanged.
-# Only these: bridge/ also holds the macOS backend's Python sources.
-BRIDGE = REPO / "bridge"
-BRIDGE_FILES = frozenset({"orrery_view.js", "orrery_view.css"})
 MANAGER = web.AppKey("manager", Manager)
 SETTINGS = web.AppKey("settings", dict)
 TOKEN_COOKIE = "orrery_token"
@@ -309,12 +305,14 @@ async def mobile_index(request):
 
 async def state(request):
     app = request.app
+    config = app[SETTINGS]["link"].config
     agents = [dict(a, portrait=portraits.portrait_stem(a["name"])) for a in app[MANAGER].snapshot()]
     adapter_meta = [adapter.to_metadata() for adapter in adapters.all_adapters()]
     opencode_meta = next((m for m in adapter_meta if m["id"] == "opencode"), None)
     return web.json_response(dict(
         version=__version__,
         agents=agents,
+        node=config.label if config else None,  # What paired PCs call this one.
         # Apart from ``agents``: they have no terminal here, and nothing here can start or stop them.
         remote_agents=[dict(a, portrait=portraits.portrait_stem(a["name"].partition("@")[0]))
                        for a in app[SETTINGS]["link"].remote_agents()],
@@ -541,45 +539,6 @@ async def mail_recent(request):
     return web.json_response(dict(messages=request.app[MANAGER].hub.recent(limit=limit)))
 
 
-# The original cockpit's view modules (bridge/orrery_view.js) ask the macOS
-# backend for these /telemetry/ paths. The host answers the few they read,
-# in the shapes they expect.
-
-async def telemetry_mail_recent(request):
-    """Recent mail as orrery_view.js reads it: recipients as a list, ``now`` in ms."""
-    try:
-        limit = int(request.query.get("limit", "40"))
-    except ValueError:
-        return error("limit must be an integer")
-    messages = [dict(m, recipients=[r for r in (m["recipients"] or "").split(", ") if r])
-                for m in request.app[MANAGER].hub.recent(limit=limit)]
-    return web.json_response(dict(ok=True, now=int(time.time() * 1000), messages=messages))
-
-
-async def telemetry_portrait(request):
-    name = request.query.get("name", "")
-    if "@" in name:  # On another PC; it wears the portrait it has there.
-        if not any(a["name"].lower() == name.lower() for a in request.app[SETTINGS]["link"].remote_agents()):
-            return error("no such agent", 404)
-        bare = name.partition("@")[0]
-    else:
-        try:
-            bare = request.app[MANAGER].get(name).name
-        except KeyError:
-            return error("no such agent", 404)
-    stem = portraits.portrait_stem(bare)
-    if stem is None:
-        return error("no portraits", 404)
-    return web.FileResponse(PORTRAITS / f"{stem}.png")
-
-
-async def bridge_file(request):
-    name = request.match_info["name"]
-    if name not in BRIDGE_FILES:
-        return error("not found", 404)
-    return web.FileResponse(BRIDGE / name)
-
-
 async def register_agy(request):
     loop = asyncio.get_running_loop()
     try:
@@ -738,10 +697,6 @@ def make_app(port: int, hub_db: str | None = None, *, builder=None,
     app.router.add_get("/api/mail/recent", mail_recent)
     app.router.add_post("/api/agy/register-hub", register_agy)
     app.router.add_get("/ws/{name}", terminal)
-    app.router.add_get("/telemetry/mail/recent", telemetry_mail_recent)
-    app.router.add_get("/telemetry/portrait", telemetry_portrait)
-    app.router.add_get("/bridge/{name}", bridge_file)
-    app.router.add_static("/cockpit-assets/", ICONS)  # Provider logos, by orrery_view.js's own path.
     app.router.add_static("/web/", WEB)
     app.router.add_static("/vendor/", VENDOR)
     app.router.add_static("/icons/", ICONS)

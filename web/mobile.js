@@ -130,14 +130,15 @@ function face(agent) {
 
 function switchTab(tab) {
   activeTab = tab;
-  for (const name of ['agents', 'chat', 'mail']) {
+  for (const name of ['agents', 'chat', 'mail', 'planet']) {
     $(`tab-${name}`).hidden = name !== tab;
   }
   for (const btn of document.querySelectorAll('.m-nav-btn')) {
     btn.classList.toggle('on', btn.dataset.tab === tab);
   }
   if (tab === 'chat') refreshChat(true);
-  if (tab === 'mail') refreshMail();
+  if (tab === 'mail' || tab === 'planet') refreshMail();
+  if (tab === 'planet') planetarium.start(); else planetarium.stop();
 }
 
 function selectAgent(name, openChat = true) {
@@ -428,12 +429,15 @@ async function refreshMail() {
   try {
     const data = await api('GET', '/api/mail/recent?limit=80');
     mailMessages = data.messages || [];
+    graph.addMail(mailMessages);
     renderMail();
   } catch (_) {}
 }
 
 function renderMail() {
   const names = ['ALL', ...state.agents.map((a) => a.name)];
+  // Someone on another PC, picked in the Planetarium.
+  if ((state.remote_agents || []).some((a) => a.name === mailFilter)) names.push(mailFilter);
   if (!names.includes(mailFilter)) mailFilter = 'ALL';
   const chips = $('m-mail-chips');
   chips.replaceChildren();
@@ -517,7 +521,10 @@ async function refresh() {
   renderAgents();
   renderChatHeader();
   if (activeTab === 'chat') refreshChat(false);
-  if (activeTab === 'mail') refreshMail();
+  graph.setState(state);
+  graph.select(selected);
+  OrreryGraph.legend($('m-legend'), graph);
+  if (activeTab === 'mail' || activeTab === 'planet') refreshMail();
 }
 
 async function startAgent(name, resume) {
@@ -530,6 +537,18 @@ async function startAgent(name, resume) {
 }
 
 // Events ------------------------------------------------------------------
+
+const graph = OrreryGraph.createModel();
+const planetarium = OrreryGraph.createView($('m-planet-graph'), graph, {
+  large: true,
+  onPick(agent) {
+    if (!agent) return;
+    if (!agent.group) { selectAgent(agent.name); return; }
+    mailFilter = agent.name;  // No chat with an agent on another PC: its mail instead.
+    switchTab('mail');
+  },
+});
+$('m-planet-reset').addEventListener('click', () => planetarium.reset());
 
 $('m-brand').addEventListener('click', () => switchTab('agents'));
 $('m-filter').addEventListener('input', renderAgents);

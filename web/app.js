@@ -310,7 +310,7 @@ function renderRemote(list, query) {
         styledChip(agent.program || '', engineLabel(agent.program) || 'AGENT'),
         el('span', {className: `dot ${agent.connected ? 'idle' : 'stopped'}`}),
         el('span', {className: 'text', textContent: agent.connected ? '接続中' : '未接続'})));
-    card.addEventListener('click', () => window.OrreryWin.filterMail(agent.name));
+    card.addEventListener('click', () => pickRemote(agent.name));
     list.append(card);
   }
 }
@@ -405,7 +405,7 @@ function select(name) {
   localStorage.setItem('orrery-win.selected', name);
   renderRoster();
   renderStage();
-  document.dispatchEvent(new CustomEvent('win:select', {detail: {name}}));
+  graph.select(name);
   const view = terminals.get(name.toLowerCase());
   if (view) requestAnimationFrame(() => fitView(view));
 }
@@ -586,7 +586,7 @@ let lastMail = '';
 async function refreshMail() {
   const {messages} = await api('GET', '/api/mail/recent?limit=100');
   mailMessages = messages;
-  document.dispatchEvent(new CustomEvent('win:mail', {detail: {messages}}));
+  graph.addMail(messages);
   const signature = messages.map((m) => m.id).join(',') + '|' + mailFilter + '|' + [...openMail].join(',');
   if (signature === lastMail) return;
   lastMail = signature;
@@ -642,17 +642,35 @@ function renderMail() {
   if (!shown.length) list.append(el('li', {className: 'hint', textContent: 'まだメールはありません。'}));
 }
 
-// The graph above the mail is the original cockpit's bridge/orrery_view.js,
-// fed through web/oc.js. This page only tells it what changed:
-//   'win:state' {state}     after every roster poll
-//   'win:mail'  {messages}  after every mail poll (newest first, as the API gives)
-//   'win:select' {name}     when the stage shows another agent
-// and lets it steer back through window.OrreryWin.
-window.OrreryWin = Object.freeze({
-  selected: () => selected,
-  select: (name) => { if (agentNamed(name)) select(agentNamed(name).name); },
-  filterMail: (name) => { mailFilter = name; refreshMail().catch(() => {}); },
+// Graph ------------------------------------------------------------------
+// The small graph above the mail and the Planetarium share one model (web/graph.js).
+
+const graph = OrreryGraph.createModel();
+const miniGraph = OrreryGraph.createView($('orrery'), graph, {onPick: pickInGraph});
+const planetarium = OrreryGraph.createView($('planetarium-graph'), graph, {large: true, onPick: pickInGraph});
+
+function pickRemote(name) { mailFilter = name; refreshMail().catch(() => {}); }
+
+/** Narrow the mail to the agent, and show it if it runs here. */
+function pickInGraph(agent) {
+  if (!agent) return;
+  mailFilter = agent.name;
+  $('planetarium').close();
+  if (agentNamed(agent.name)) select(agent.name);
+  refreshMail().catch(() => {});
+}
+
+$('planetarium-btn').addEventListener('click', () => {
+  if ($('planetarium').open) return;
+  $('planetarium').showModal();
+  miniGraph.stop();
+  planetarium.start();
+  planetarium.reset();
 });
+$('planetarium').addEventListener('close', () => { planetarium.stop(); miniGraph.start(); });
+$('planetarium-close').addEventListener('click', () => $('planetarium').close());
+$('planetarium-reset').addEventListener('click', () => planetarium.reset());
+miniGraph.start();
 
 // State ------------------------------------------------------------------
 
@@ -720,7 +738,9 @@ async function refresh() {
   renderSummary();
   renderRoster();
   renderStage();
-  document.dispatchEvent(new CustomEvent('win:state', {detail: {state}}));
+  graph.setState(state);
+  graph.select(selected);
+  OrreryGraph.legend($('planetarium-legend'), graph);
   refreshMail().catch(() => {});
 }
 

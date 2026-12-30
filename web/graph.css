@@ -1,0 +1,56 @@
+/* web/graph.js, on both pages. Colours of a computer come in as --pc. */
+.og{display:block;width:100%;user-select:none;-webkit-user-select:none;font-family:'IBM Plex Sans','IBM Plex Sans JP',system-ui,sans-serif}
+.og-zoom{touch-action:none;cursor:grab}
+.og-zoom:active{cursor:grabbing}
+.og text{text-anchor:middle;pointer-events:none}
+.og-clouds,.og-links,.og-labels,.og-comets{pointer-events:none}
+.og-blob,.og-specks{transition:opacity .6s}
+.og-specks{fill:none;stroke-width:1.6;stroke-linecap:round;opacity:.4}
+.og-small .og-specks{stroke-width:1}
+.og-blob.off{opacity:.35}
+.og-specks.off{opacity:.12}
+.og-link{fill:none;stroke:var(--ink);stroke-width:1.3}
+.og-small .og-link{stroke-width:1}
+.og-pc{font-weight:600;letter-spacing:.06em;opacity:.85;paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round}
+.og-pc.off{opacity:.5}
+
+.og-node{cursor:pointer;outline:none;touch-action:none}
+.og-hit{fill:transparent}
+.og-back{fill:#24282f}
+.og-node image,.og-initial,.og-ring{transition:opacity .3s}
+.og-node.off>image,.og-node.off>.og-initial{opacity:.4}
+.og-node.off>.og-ring{opacity:.45}
+.og-node.off>.og-name{opacity:.55}
+.og-ring{fill:none;stroke:rgb(var(--pc));stroke-width:2}
+.og-small .og-ring{stroke-width:1.4}
+.og-node:hover .og-ring,.og-node:focus-visible .og-ring{stroke-width:3.5;opacity:1}
+.og-selected{fill:none;stroke:var(--ink);stroke-width:1.2;opacity:.75}
+.og-initial{fill:var(--ink);font-family:var(--serif)}
+.og-name,.og-note{fill:var(--ink);paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round}
+.og-name{font-weight:600}
+.og-note{fill:var(--ink-dim)}
+.og-badge circle{fill:var(--bg);stroke:rgb(var(--theme-ink-rgb) / .25);stroke-width:.8}
+.og-badge text{fill:var(--ink-dim);font-weight:600}
+.og-track{fill:none;stroke:var(--amber);stroke-width:1;opacity:.4}
+.og-electron{fill:var(--amber)}
+.og-orbit{animation:og-orbit 2.2s linear infinite}
+@keyframes og-orbit{to{transform:rotate(360deg)}}
+.og-ask circle{fill:var(--amber)}
+.og-ask text{fill:#0b0d11;font-weight:700}
+.og-ask{animation:og-ask 1.2s ease-in-out infinite}
+@keyframes og-ask{50%{opacity:.35}}
+
+.og-comet{color:var(--ink)}
+.og-tail{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:.55}
+.og-small .og-tail{stroke-width:1.4}
+.og-head{fill:#fff;stroke:currentColor;stroke-width:1.5}
+.og-wave{fill:none;stroke:currentColor;stroke-width:1.5}
+.og .og-subject{text-anchor:start;fill:var(--ink);font-size:12px;paint-order:stroke;stroke:var(--bg);stroke-width:3px}
+
+.og-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--ink-dim)}
+.og-legend span{display:inline-flex;align-items:center;gap:6px}
+.og-legend i{width:9px;height:9px;border-radius:50%}
+
+@media (prefers-reduced-motion:reduce){
+  .og-orbit,.og-ask{animation:none}
+}
