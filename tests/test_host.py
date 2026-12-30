@@ -371,6 +371,30 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         finally:
             again.hub.close()
 
+    async def test_a_restart_keeps_choices_before_the_models_are_known(self):
+        import json
+        from unittest import mock
+
+        from host import adapters
+        from host.server import MANAGER
+        from host.sessions import Manager
+
+        manager = self.app[MANAGER]
+        listed = [dict(id="gemini-a", label="A", efforts=["low", "xhigh"])]
+        with mock.patch.object(adapters.AGY, "_models", listed):
+            manager.create("alice", "agy", self.tmp.name, model="gemini-a", effort="xhigh")
+        rows = json.loads(manager.path.read_text(encoding="utf-8"))
+        rows += [dict(rows[0], name="bob", model="gemini-a-xhigh", effort=None),  # As 1.5.2 first saved it.
+                 dict(rows[0], name="carol", program="claude", model="opus", effort="gone")]
+        manager.path.write_text(json.dumps(rows), encoding="utf-8")
+        with mock.patch.object(adapters.AGY, "_models", []):  # agy models takes a while after the start.
+            again = Manager(manager.loop, hub_db=manager.hub_db)
+        try:
+            self.assertEqual({a.name: (a.model, a.effort) for a in again.agents.values()},
+                             {"alice": ("gemini-a", "xhigh"), "bob": ("gemini-a", "xhigh"), "carol": ("opus", None)})
+        finally:
+            again.hub.close()
+
     async def test_the_last_answer_before_a_stop_still_tells_its_model(self):
         from types import SimpleNamespace
         from unittest import mock

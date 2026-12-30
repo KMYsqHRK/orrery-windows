@@ -279,6 +279,8 @@ class AgentAdapter:
     model_hint: str = ""
     # How hard the CLI can be told to think, for its default model and one it does not list.
     efforts: tuple[str, ...] = ()
+    # What else is accepted for a model it does not list (yet), where that is more.
+    known_efforts: tuple[str, ...] = ()
     supports_history: bool = False
     image_paste_key: str | None = None
     intercept_ctrl_v: bool = False
@@ -355,7 +357,7 @@ class AgentAdapter:
         if not level:
             return name, None
         listed = next((m for m in self.available_models() if m["id"] == name), None) if name else None
-        allowed = listed["efforts"] if listed else self.efforts
+        allowed = listed["efforts"] if listed else self.known_efforts or self.efforts
         if level not in allowed:
             raise ValueError(f"effort for {name or self.label} must be one of {', '.join(allowed)}" if allowed
                              else f"{name or self.label} has no effort to choose")

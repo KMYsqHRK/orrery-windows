@@ -268,7 +268,7 @@ const OrreryLauncher = (() => {
 
     search.addEventListener('input', renderModels);
     search.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' || event.isComposing) return;
+      if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();  // Takes the model; it does not create the agent yet.
       const typed = search.value.trim(), list = found();
       if (typed) choose((list.find((m) => m.id === typed) || (list.length === 1 ? list[0] : {id: typed})).id);
@@ -278,14 +278,18 @@ const OrreryLauncher = (() => {
     // On the default the thumb already rests on a level: choosing that one changes no value.
     range.addEventListener('pointerup', () => { if (!effort) pick(); });
     range.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      if (!effort) pick();
+      const take = event.key === 'Enter' || event.key === ' ';
+      if (take) event.preventDefault();
+      // Nor does a key that points beyond the end where it rests.
+      const at = Number(range.value);
+      const beyond = (at === Number(range.max) && ['ArrowRight', 'ArrowUp', 'End'].includes(event.key))
+        || (at === 0 && ['ArrowLeft', 'ArrowDown', 'Home'].includes(event.key));
+      if (!effort && (take || beyond)) pick();
     });
     reset.addEventListener('click', () => { effort = ''; renderEffort(); renderChips(); range.focus(); });
     path.addEventListener('input', () => { renderFolders(); renderChips(); });
     path.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' || event.isComposing) return;
+      if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       openSheet('');
       submit.focus();

@@ -103,7 +103,7 @@ dialog.ol-dialog{--spring:cubic-bezier(.3,1.5,.5,1);width:min(760px,calc(100vw -
   .ol-row{flex-wrap:wrap}
   .ol-chip-model{max-width:100%}
   .ol-chip-folder{max-width:60vw}
-  .ol-sheet{width:100%}
+  .ol-sheet{width:100%;margin-left:0!important}  /* openSheet() set it for a wider window. */
   .ol-dialog :is(.ol-search input,.ol-path input){font-size:16px}  /* Below that iOS zooms in. */
   .ol-list{max-height:34dvh}
 }

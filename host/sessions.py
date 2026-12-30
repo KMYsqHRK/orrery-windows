@@ -387,7 +387,10 @@ class Manager:
             try:
                 agent.model, agent.effort = clean_choice(agent.program, row.get("model"), row.get("effort"))
             except HubError:
-                agent.model = agent.effort = None
+                try:  # An effort that is gone must not take the model with it.
+                    agent.model, agent.effort = clean_choice(agent.program, row.get("model"), None)
+                except HubError:
+                    agent.model = agent.effort = None
             if agent.program in programs.PROGRAMS:
                 self.agents[agent.name.lower()] = agent
 

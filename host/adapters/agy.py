@@ -230,6 +230,7 @@ class AgyAdapter(AgentAdapter):
     supports_model = True
     model_placeholder = "モデルを探す・名前を入力"
     efforts = ("low", "medium", "high")  # What its models have in common.
+    known_efforts = EFFORTS  # The roster is read before `agy models` has answered.
     supports_history = True
     image_paste_key = "\x16"
     intercept_ctrl_v = False
