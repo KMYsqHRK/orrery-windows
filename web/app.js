@@ -660,13 +660,16 @@ function pickInGraph(agent) {
   refreshMail().catch(() => {});
 }
 
-$('planetarium-btn').addEventListener('click', () => {
+function openPlanetarium() {
   if ($('planetarium').open) return;
   $('planetarium').showModal();
   miniGraph.stop();
   planetarium.start();
   planetarium.reset();
-});
+}
+
+$('planetarium-btn').addEventListener('click', openPlanetarium);
+$('graph-expand').addEventListener('click', openPlanetarium);
 $('planetarium').addEventListener('close', () => { planetarium.stop(); miniGraph.start(); });
 $('planetarium-close').addEventListener('click', () => $('planetarium').close());
 $('planetarium-reset').addEventListener('click', () => planetarium.reset());
@@ -845,88 +848,69 @@ $('btn-remove').addEventListener('click', async () => {
   refresh();
 });
 
-// Mail pane resizer ------------------------------------------------------
+// Pane resizers ----------------------------------------------------------
 
-const MAIL_WIDTH_KEY = 'orrery-win.mail-width';
-const MAIL_WIDTH_DEFAULT = 300;
-const MAIL_WIDTH_MIN = 200;
+/**
+ * Let a separator set the CSS length ``property``, and remember it.
+ * ``axis`` is 'x' or 'y'; ``sign`` is -1 where moving right or down makes the pane smaller.
+ */
+function makeResizer(resizer, {pane, property, storage, axis, sign, standard, min, max}) {
+  const root = document.documentElement;
+  const at = (event) => (axis === 'x' ? event.clientX : event.clientY);
+  const size = () => pane.getBoundingClientRect()[axis === 'x' ? 'width' : 'height'];
+  const [less, more] = axis === 'x' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+  const saved = () => Number(localStorage.getItem(storage));
+  let drag = null;  // {id, from, size, last}
 
-function clampMailWidth(px) {
-  const max = Math.max(MAIL_WIDTH_MIN, Math.min(720, window.innerWidth - 270 - 320));
-  return Math.round(Math.min(max, Math.max(MAIL_WIDTH_MIN, px)));
-}
-
-function applyMailWidth(px, persist = false) {
-  const w = clampMailWidth(px);
-  document.documentElement.style.setProperty('--mail-w', `${w}px`);
-  if (persist) localStorage.setItem(MAIL_WIDTH_KEY, String(w));
-  return w;
-}
-
-(() => {
-  const resizer = $('mail-resizer');
-  if (!resizer) return;
-  const saved = Number(localStorage.getItem(MAIL_WIDTH_KEY));
-  if (Number.isFinite(saved) && saved >= MAIL_WIDTH_MIN) applyMailWidth(saved, false);
-
-  let activePointer = null;
-  let startX = 0;
-  let startWidth = MAIL_WIDTH_DEFAULT;
-  let lastWidth = null;
-
-  const stopDrag = () => {
-    if (activePointer === null) return;
-    activePointer = null;
+  const apply = (px) => {
+    const value = Math.round(Math.max(min, Math.min(Math.max(min, max()), px)));
+    root.style.setProperty(property, `${value}px`);
+    return value;
+  };
+  const restore = () => apply(saved() >= min ? saved() : standard);  // NaN and 0 are not.
+  const stop = (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
     resizer.classList.remove('dragging');
-    document.body.classList.remove('resizing');
-    if (lastWidth !== null) {
-      localStorage.setItem(MAIL_WIDTH_KEY, String(lastWidth));
-      lastWidth = null;
-    }
+    document.body.classList.remove('resizing', axis);
+    if (drag.last !== null) localStorage.setItem(storage, String(drag.last));
+    drag = null;
   };
 
   resizer.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || document.body.classList.contains('resizing')) return;  // One at a time.
     event.preventDefault();
-    activePointer = event.pointerId;
-    startX = event.clientX;
-    const mailPane = document.querySelector('.pane.mail');
-    startWidth = mailPane ? mailPane.getBoundingClientRect().width : MAIL_WIDTH_DEFAULT;
-    lastWidth = null;
+    drag = {id: event.pointerId, from: at(event), size: size(), last: null};
     resizer.classList.add('dragging');
-    document.body.classList.add('resizing');
+    document.body.classList.add('resizing', axis);
     try { resizer.setPointerCapture(event.pointerId); } catch (_) {}
   });
-
   resizer.addEventListener('pointermove', (event) => {
-    if (event.pointerId !== activePointer) return;
-    lastWidth = applyMailWidth(startWidth + (startX - event.clientX), false);
+    if (drag && event.pointerId === drag.id) drag.last = apply(drag.size + sign * (at(event) - drag.from));
   });
-
-  resizer.addEventListener('pointerup', (event) => {
-    if (event.pointerId !== activePointer) return;
-    stopDrag();
-  });
-  resizer.addEventListener('pointercancel', stopDrag);
-
+  resizer.addEventListener('pointerup', stop);
+  resizer.addEventListener('pointercancel', stop);
+  resizer.addEventListener('lostpointercapture', stop);  // E.g. hidden by a narrower window.
   resizer.addEventListener('dblclick', () => {
-    localStorage.removeItem(MAIL_WIDTH_KEY);
-    document.documentElement.style.setProperty('--mail-w', `${MAIL_WIDTH_DEFAULT}px`);
+    localStorage.removeItem(storage);
+    apply(standard);
   });
-
   resizer.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (event.key !== less && event.key !== more) return;
     event.preventDefault();
-    const mailPane = document.querySelector('.pane.mail');
-    const cur = mailPane ? mailPane.getBoundingClientRect().width : MAIL_WIDTH_DEFAULT;
-    applyMailWidth(cur + (event.key === 'ArrowLeft' ? 20 : -20), true);
+    localStorage.setItem(storage, String(apply(size() + sign * (event.key === more ? 20 : -20))));
   });
+  window.addEventListener('resize', restore);
+  restore();
+}
 
-  window.addEventListener('resize', () => {
-    const cur = Number(localStorage.getItem(MAIL_WIDTH_KEY));
-    if (Number.isFinite(cur) && cur >= MAIL_WIDTH_MIN) applyMailWidth(cur, false);
-  });
-})();
+makeResizer($('mail-resizer'), {
+  pane: document.querySelector('.pane.mail'), property: '--mail-w', storage: 'orrery-win.mail-width',
+  axis: 'x', sign: -1, standard: 300, min: 200, max: () => Math.min(720, window.innerWidth - 270 - 320),
+});
+makeResizer($('graph-resizer'), {
+  pane: document.querySelector('.mini-graph'), property: '--graph-h', storage: 'orrery-win.graph-height',
+  axis: 'y', sign: 1, standard: 190, min: 80, max: () => window.innerHeight - 300,  // Some mail stays in view.
+});
 
 tick();
 setInterval(tick, 1000);
