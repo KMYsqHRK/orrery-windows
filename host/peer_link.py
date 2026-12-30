@@ -1,0 +1,358 @@
+"""Mail between paired PCs: the listener, and the loop that delivers.
+
+The listener has a port of its own and serves only the two paths below,
+over mutual TLS (host/peers.py). The cockpit's port never serves them, and
+nothing that can reach a terminal is ever on this one.
+
+    GET  /api/peer/agents    who can be written to here
+    POST /api/peer/messages  one message
+
+Delivery is store-and-forward. ``Hub.send`` leaves mail for another PC in
+the outbox; the loop here takes it over whenever that PC answers. A PC that
+is off costs a retry now and then, and its mail arrives when it is back.
+A message is sent again whenever the answer got lost, so the receiver tells
+repeats by the message's uid.
+
+Pairing changes reopen the listener only. The host must not restart for
+them, because that would end every agent's terminal.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import ssl
+import sys
+import time
+
+import aiohttp
+from aiohttp import web
+
+from host import peers
+from hub.db import Hub, HubError
+
+PROTOCOL = 1
+TICK = 1.0
+ROSTER = 60.0            # How often each PC's list of agents is fetched.
+FIRST_DELAY, MAX_DELAY = 5.0, 300.0
+EXPIRE = 7 * 86400.0
+REOPEN = 15.0            # The address may not exist yet, e.g. before Tailscale is up.
+TIMEOUT = aiohttp.ClientTimeout(total=20, connect=8)
+MAX_AGENTS = 500
+MAX_ANSWER = 1 << 20
+
+
+class Unreachable(Exception):
+    """The other PC cannot take mail now; every message for it has to wait."""
+
+
+class NotTrusted(Unreachable):
+    """It will not get better by itself: a person has to pair again or update."""
+
+
+class Busy(Exception):
+    """This one message failed over there; try it again later."""
+
+
+class Refused(Exception):
+    """The other PC will never take this message."""
+
+
+def log(text: str) -> None:
+    print(f"peer mail: {text}", file=sys.stderr, flush=True)
+
+
+def tls_problem(exc: BaseException | None) -> str | None:
+    """Why the two PCs do not trust each other, if that is what went wrong."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        text = str(exc).lower()
+        if isinstance(exc, ssl.SSLCertVerificationError):
+            if "expired" in text:
+                return "its certificate has expired: run 'peer pair' there and join the new code here"
+            return "its certificate is not the paired one: join its current code here"
+        if "alert" in text and ("certificate" in text or "unknown ca" in text or "unknown_ca" in text):
+            if "expired" in text:
+                return "this PC's certificate has expired: run 'peer pair' here and join the new code there"
+            return "it does not accept this PC: join this PC's current code there"
+        exc = exc.__cause__ or exc.__context__ or getattr(exc, "os_error", None)
+    return None
+
+
+class Client:
+    """Requests to one paired PC."""
+
+    def __init__(self, peer: peers.Peer, identity=None):
+        self.url = peers.base_url(peer.ip, peer.port)
+        self.tls = peers.tls_context([peer], server=False, identity=identity)
+
+    async def request(self, method: str, path: str, body: dict | None = None) -> dict:
+        # A connection per request: one kept open would go stale when the other
+        # side reopens. No proxy (trust_env is off) and no redirects.
+        connector = aiohttp.TCPConnector(ssl=self.tls, force_close=True)
+        try:
+            async with aiohttp.ClientSession(connector=connector, timeout=TIMEOUT) as http:
+                async with http.request(method, self.url + path, json=body, allow_redirects=False) as answer:
+                    status, raw = answer.status, b""
+                    async for chunk in answer.content.iter_chunked(1 << 16):
+                        raw += chunk
+                        if len(raw) > MAX_ANSWER:
+                            raise Busy("the answer is too long")
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+            problem = tls_problem(exc)
+            if problem:
+                raise NotTrusted(problem) from exc
+            # With TLS 1.3 the other side refuses our certificate only after our
+            # half of the handshake, so all we may see is that it hangs up.
+            if (isinstance(exc, (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError))
+                    and not isinstance(exc, aiohttp.ClientConnectorError)):
+                raise NotTrusted("it closes the connection. Unless it was just stopping, it does not accept "
+                                 "this PC: join this PC's current code there") from exc
+            raise Unreachable("it does not answer") from exc
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        if status == 200 and isinstance(data, dict):
+            return data
+        if status == 403:
+            raise NotTrusted("it does not accept this PC: join this PC's current code there")
+        if status == 426:
+            raise NotTrusted("the two PCs run versions of ORRERY that do not match: update both")
+        if 400 <= status < 500 and status not in (408, 429):
+            reason = data.get("error") if isinstance(data, dict) else None
+            raise Refused(str(reason or f"HTTP {status}")[:200])
+        raise Busy(f"HTTP {status}")
+
+    async def agents(self) -> list[dict]:
+        data = await self.request("GET", "/api/peer/agents")
+        if data.get("protocol") != PROTOCOL:
+            raise NotTrusted("the two PCs run versions of ORRERY that do not match: update both")
+        rows = data.get("agents")
+        return [r for r in rows if isinstance(r, dict)][:MAX_AGENTS] if isinstance(rows, list) else []
+
+    async def deliver(self, mail: dict) -> list[str]:
+        """Returns the recipients the other PC does not know."""
+        data = await self.request("POST", "/api/peer/messages", dict(mail, protocol=PROTOCOL))
+        unknown = data.get("unknown")
+        if not isinstance(unknown, list):
+            raise Busy("unexpected answer")
+        return [name for name in mail["to"] if name in unknown]
+
+
+class PeerLink:
+    def __init__(self, hub: Hub, *, tick: float = TICK, roster: float = ROSTER,
+                 first_delay: float = FIRST_DELAY, max_delay: float = MAX_DELAY,
+                 expire: float = EXPIRE, reopen: float = REOPEN):
+        self.hub = hub
+        self.tick, self.roster, self.reopen = tick, roster, reopen
+        self.first_delay, self.max_delay, self.expire = first_delay, max_delay, expire
+        # Fixed now, like the manager's own files.
+        self.files = (peers.config_path(), peers.identity_path())
+        self.signature: object = None
+        self.config: peers.Config | None = None
+        self.clients: dict[str, Client] = {}
+        self.runner: web.AppRunner | None = None
+        self.next_open = 0.0
+        self.tasks: dict[str, asyncio.Task] = {}
+        self.failures: dict[str, int] = {}
+        self.next_roster: dict[str, float] = {}
+        self.said: dict[str, str] = {}   # Last problem logged per PC, so that each is logged once.
+        self.next_daily = 0.0
+
+    async def run(self) -> None:
+        try:
+            while True:
+                try:
+                    await self.step()
+                except Exception as exc:  # Keep going; one bad step must not end peer mail.
+                    log(repr(exc))
+                await asyncio.sleep(self.tick)
+        finally:
+            await self.close()
+
+    async def step(self) -> None:
+        now = time.monotonic()
+        await self.reload()
+        if self.config and self.config.peers and self.runner is None and now >= self.next_open:
+            await self.open(now)
+        if now >= self.next_daily:
+            self.next_daily = now + 86400
+            self.warn_expiry()
+        self.hub.outbox_expire(self.expire)
+        for label, client in self.clients.items():
+            if label in self.tasks:
+                continue
+            if now >= self.next_roster.get(label, 0.0) or self.hub.outbox_due(label):
+                task = asyncio.get_running_loop().create_task(self.exchange(label, client))
+                self.tasks[label] = task
+                task.add_done_callback(lambda done, label=label: self.finished(label, done))
+
+    def finished(self, label: str, task: asyncio.Task) -> None:
+        if self.tasks.get(label) is task:
+            del self.tasks[label]
+        if not task.cancelled() and task.exception() is not None:
+            log(f"{label}: {task.exception()!r}")
+
+    async def close(self) -> None:
+        tasks, self.tasks = list(self.tasks.values()), {}
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await self.close_listener()
+
+    # Configuration ----------------------------------------------------------
+
+    def stamp(self) -> object:
+        out = []
+        for path in self.files:
+            try:
+                stat = path.stat()
+                out.append((stat.st_mtime_ns, stat.st_size))
+            except FileNotFoundError:
+                out.append(None)
+        return tuple(out)
+
+    async def reload(self) -> None:
+        """Take up a pairing change. Nothing else in the host is touched."""
+        signature = self.stamp()
+        if signature == self.signature:
+            return
+        try:
+            config = peers.load(self.files[0])
+            clients = ({label: Client(peer, self.files[1]) for label, peer in config.peers.items()}
+                       if config else {})
+        except (peers.PeerError, ssl.SSLError, OSError) as exc:
+            if isinstance(exc, OSError) and not isinstance(exc, (ssl.SSLError, FileNotFoundError)):
+                return  # Being replaced just now: read it on the next step.
+            log(f"stopped, the pairing files cannot be used: {exc}")
+            config, clients = None, {}
+        await self.close()
+        self.signature, self.config, self.clients = signature, config, clients
+        self.failures.clear()
+        self.next_roster.clear()
+        self.said.clear()
+        self.next_open = self.next_daily = 0.0
+        for label in clients:
+            self.hub.outbox_wake(label)  # Joining again is how a trust problem gets fixed.
+        if config is not None:
+            for label in self.hub.known_peers():
+                if label not in config.peers:
+                    self.hub.forget_peer(label)
+
+    def warn_expiry(self) -> None:
+        if not self.config or not self.config.peers:
+            return
+        for name, expires in [("this PC", self.config.expires),
+                              *((label, peer.expires) for label, peer in self.config.peers.items())]:
+            left = peers.days_left(expires)
+            if left < peers.RENEW_DAYS:
+                log(f"the certificate of {name} " + (f"ends in {int(left)} day(s)" if left > 0 else "has expired")
+                    + ": run 'python hub\\cli.py peer pair' on that PC and join its new code on the other one")
+
+    # Listener ---------------------------------------------------------------
+
+    async def open(self, now: float) -> None:
+        config = self.config
+        app = web.Application(middlewares=[self.guard], client_max_size=1 << 20)
+        app.router.add_get("/api/peer/agents", self.get_agents)
+        app.router.add_post("/api/peer/messages", self.post_message)
+        runner = web.AppRunner(app, access_log=None, shutdown_timeout=2.0)
+        await runner.setup()
+        try:
+            tls = peers.tls_context(list(config.peers.values()), server=True, identity=self.files[1])
+            await web.TCPSite(runner, config.ip, config.port, ssl_context=tls).start()
+        except OSError as exc:  # Includes ssl.SSLError.
+            await runner.cleanup()
+            self.next_open = now + self.reopen
+            self.say("", f"cannot listen on {config.ip}:{config.port} yet ({exc}); trying again")
+            return
+        self.runner = runner
+        self.said.pop("", None)
+        log(f"{config.label} listens on {config.ip}:{config.port} for {', '.join(config.peers)}")
+
+    async def close_listener(self) -> None:
+        runner, self.runner = self.runner, None
+        if runner is not None:
+            await runner.cleanup()
+
+    @web.middleware
+    async def guard(self, request: web.Request, handler):
+        if "Origin" in request.headers:  # A browser; paired hosts never send one.
+            return web.json_response(dict(error="origin_not_allowed"), status=403)
+        if self.peer_of(request) is None:
+            return web.json_response(dict(error="not_paired"), status=403)
+        return await handler(request)
+
+    def peer_of(self, request: web.Request) -> str | None:
+        """Who is calling, by the certificate this connection was opened with."""
+        tls = request.transport.get_extra_info("ssl_object") if request.transport else None
+        der = tls.getpeercert(True) if tls is not None else None
+        return self.config.label_of(peers.fingerprint(der)) if der and self.config else None
+
+    async def get_agents(self, request: web.Request) -> web.Response:
+        # Names and programs only: a working folder's path is nobody else's business.
+        agents = [dict(name=a["name"], program=a["program"]) for a in self.hub.agents() if not a["peer"]]
+        return web.json_response(dict(node=self.config.label, protocol=PROTOCOL, agents=agents))
+
+    async def post_message(self, request: web.Request) -> web.Response:
+        try:
+            mail = await request.json()
+        except ValueError:
+            mail = None
+        if not isinstance(mail, dict):
+            return web.json_response(dict(error="a JSON object is required"), status=400)
+        if mail.get("protocol") != PROTOCOL:
+            return web.json_response(dict(error="protocol", protocol=PROTOCOL), status=426)
+        peer = self.peer_of(request)
+        if peer is None:  # Unpaired, or hung up, while the message was coming in.
+            return web.json_response(dict(error="not_paired"), status=403)
+        try:
+            return web.json_response(self.hub.receive(peer, mail))
+        except ValueError as exc:  # HubError, or text that is not valid Unicode.
+            return web.json_response(
+                dict(error=str(exc) if isinstance(exc, HubError) else "invalid text"), status=400)
+
+    # Delivery ---------------------------------------------------------------
+
+    def say(self, label: str, text: str) -> None:
+        if self.said.get(label) != text:
+            self.said[label] = text
+            log(f"{label}: {text}" if label else text)
+
+    async def exchange(self, label: str, client: Client) -> None:
+        """Fetch the PC's agents when that is due, then deliver what waits for it."""
+        now = time.monotonic()
+        try:
+            if now >= self.next_roster.get(label, 0.0):
+                self.next_roster[label] = now + self.roster
+                try:
+                    agents = await client.agents()
+                    self.reachable(label)
+                    self.hub.sync_remote(label, agents)
+                except (Busy, Refused, HubError) as exc:  # Mail may still work.
+                    self.say(label, f"its list of agents could not be read: {exc}")
+            for message_id in self.hub.outbox_due(label):
+                await self.deliver(label, client, message_id)
+        except Unreachable as exc:
+            self.failures[label] = failures = self.failures.get(label, 0) + 1
+            delay = min(self.max_delay, self.first_delay * 2 ** min(failures - 1, 10))
+            self.hub.outbox_retry(label, str(exc), delay)
+            self.say(label, str(exc))
+
+    def reachable(self, label: str) -> None:
+        if self.failures.pop(label, 0):
+            self.said.pop(label, None)
+            self.hub.outbox_wake(label)
+            log(f"{label}: connected again")
+
+    async def deliver(self, label: str, client: Client, message_id: int) -> None:
+        try:
+            unknown = await client.deliver(self.hub.outbox_mail(message_id, label, self.config.label))
+        except Busy as exc:
+            self.hub.outbox_retry(label, str(exc), self.max_delay, message_id)
+        except Refused as exc:
+            self.hub.outbox_fail(message_id, label, f"{label} refused it ({exc}).")
+        else:
+            self.reachable(label)
+            self.hub.outbox_done(message_id, label, unknown=unknown)

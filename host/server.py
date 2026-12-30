@@ -10,6 +10,9 @@ type into an agent's terminal, so every request must carry this host as its
 Host header (no DNS rebinding), any Origin must be this host's own page,
 and state-changing requests must carry the custom ``X-Orrery`` header,
 which a cross-site form or simple request cannot send.
+
+Mail from paired PCs does not come in here: it has a listener of its own
+(host/peer_link.py), opened only once a PC is paired.
 """
 from __future__ import annotations
 
@@ -41,6 +44,7 @@ sys.path.insert(0, str(WINDOWS))
 from hub.db import HubError  # noqa: E402
 from host import __version__, adapters, folders, portraits, programs  # noqa: E402
 from host.dispatcher import Dispatcher  # noqa: E402
+from host.peer_link import PeerLink  # noqa: E402
 from host.sessions import Manager  # noqa: E402
 
 WEB = WINDOWS / "web"
@@ -654,6 +658,7 @@ async def on_startup(app):
                            builder=settings.get("builder"))
     dispatcher = Dispatcher(app[MANAGER], **settings.get("dispatcher", {}))
     settings["dispatcher_task"] = loop.create_task(dispatcher.run())
+    settings["peer_task"] = loop.create_task(PeerLink(app[MANAGER].hub, **settings.get("peer_link", {})).run())
     settings["tracker_task"] = loop.create_task(track_conversations(app[MANAGER]))
     if settings.get("check_agy", True):
         settings["agy_hub"] = await loop.run_in_executor(None, programs.agy_hub_registered)
@@ -671,10 +676,12 @@ async def track_conversations(manager, interval: float = 3.0):
 
 
 async def on_shutdown(app):
-    for name in ("dispatcher_task", "tracker_task"):
+    for name in ("dispatcher_task", "tracker_task", "peer_task"):
         task = app[SETTINGS].get(name)
         if task is not None:
             task.cancel()
+    # Its listener must be closed, and hub.db left alone, before the hub goes.
+    await asyncio.gather(app[SETTINGS]["peer_task"], return_exceptions=True)
     await asyncio.get_running_loop().run_in_executor(None, app[MANAGER].stop_all)
 
 
@@ -689,13 +696,13 @@ async def favicon(request):
 def make_app(port: int, hub_db: str | None = None, *, builder=None,
              check_agy: bool = True, dispatcher: dict | None = None,
              picker=None, allow_hosts: list[str] | tuple[str, ...] | None = None,
-             auth_token: str | None = None) -> web.Application:
+             auth_token: str | None = None, peer_link: dict | None = None) -> web.Application:
     """``picker`` stands in for the folder dialog in tests: (initial) -> path or None."""
     app = web.Application(middlewares=[guard], client_max_size=1 << 20)
     app[SETTINGS] = dict(port=port, hub_db=hub_db, builder=builder, check_agy=check_agy,
                          dispatcher=dispatcher or {}, picker=picker or folders.pick_folder,
                          picking=False, allow_hosts=list(allow_hosts or ()),
-                         auth_token=auth_token)
+                         auth_token=auth_token, peer_link=peer_link or {})
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)

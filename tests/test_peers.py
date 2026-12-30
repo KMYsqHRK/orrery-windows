@@ -1,0 +1,518 @@
+"""Mail between two PCs: hub.db's side, pairing, and two hosts joined over mutual TLS.
+
+Both "PCs" run here on 127.0.0.1, each with its own state folder, hub.db
+and port.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
+
+WINDOWS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WINDOWS))
+from hub import db as hub_db  # noqa: E402
+from hub.db import Hub, HubError, POSTMASTER  # noqa: E402
+
+try:
+    import aiohttp
+    import cryptography  # noqa: F401
+    from aiohttp import web
+    from host import peers, programs
+    from host.peer_link import Client, NotTrusted, PeerLink, Unreachable
+except ImportError:  # pragma: no cover
+    peers = None
+
+ECHO = ("import sys\nprint('READY', flush=True)\n"
+        "for line in sys.stdin:\n    print('GOT ' + line.strip().upper(), flush=True)\n")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def mail(**changes) -> dict:
+    return {"uid": str(uuid.uuid4()), "thread_uid": str(uuid.uuid4()), "from": "alice", "to": ["bob"],
+            "others": [], "subject": "hi", "body": "text", "importance": "normal",
+            "ts": "2026-12-30T00:00:00.000Z", **changes}
+
+
+class PeerHubTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "hub.db"
+        self.hub = Hub(self.path)
+        self.hub.register("alice", program="claude")
+        self.hub.sync_remote("pc2", [dict(name="Bob", program="agy")])
+
+    def tearDown(self):
+        self.hub.close()
+        self.tmp.cleanup()
+
+    def test_send_queues_mail_for_another_pc(self):
+        self.hub.register("carol")
+        sent = self.hub.send("alice", ["bob@PC2", "carol"], "s", "b")
+        self.assertEqual(sent["queued"], ["bob@PC2"])
+        self.assertEqual(self.hub.outbox_due("pc2"), [sent["id"]])
+        # The host here only wakes agents that are here.
+        self.assertEqual([p["recipient"] for p in self.hub.pending_notifications()], ["carol"])
+        out = self.hub.outbox_mail(sent["id"], "pc2", "pc1")
+        self.assertEqual((out["from"], out["to"], out["others"]), ("alice", ["Bob"], ["carol@pc1"]))
+
+    def test_unknown_remote_recipient_is_refused_at_once(self):
+        for to in ("nobody@pc2", "bob@pc9", "bob@", "@pc2", "bob@pc2@pc3"):
+            with self.subTest(to=to), self.assertRaises(HubError):
+                self.hub.send("alice", to, "s", "b")
+        self.assertEqual(self.hub.outbox_due("pc2"), [])
+
+    def test_local_agents_cannot_pose_as_remote_ones(self):
+        for name in ("bob@pc2", POSTMASTER, POSTMASTER.upper()):
+            with self.subTest(name=name), self.assertRaises(HubError):
+                self.hub.register(name)
+
+    def test_receive_is_idempotent(self):
+        first = mail(to=["alice", "ghost"], others=["dave@pc1"])
+        answer = self.hub.receive("pc2", first)
+        self.assertEqual(answer, dict(accepted=["alice"], unknown=["ghost"]))
+        self.hub.register("ghost")  # Even so, the repeat gets the first answer.
+        self.assertEqual(self.hub.receive("pc2", first), answer)
+        box = self.hub.inbox("alice")
+        self.assertEqual([m["sender"] for m in box], ["alice@pc2"])
+        self.assertEqual(box[0]["recipients"], "alice, dave@pc1")
+        with self.assertRaises(HubError):
+            self.hub.receive("pc3", first)  # Another PC cannot probe for it.
+
+    def test_receive_validates(self):
+        bad = [dict(uid="1"), dict(thread_uid=None), dict(ts="yesterday"), dict(subject=" "),
+               dict(body=None), dict(body="x" * (hub_db.MAX_BODY + 1)), dict(importance="max"),
+               {"from": "eve@pc3"}, dict(to=[]), dict(to="alice"), dict(to=["a"] * 17),
+               dict(others=["bad name"])]
+        for change in bad:
+            with self.subTest(change=str(change)[:60]), self.assertRaises(HubError):
+                self.hub.receive("pc2", mail(**{"to": ["alice"], **change}))
+        self.assertEqual(self.hub.recent(), [])
+
+    def test_failure_is_reported_once_to_the_sender(self):
+        sent = self.hub.send("alice", "bob@pc2", "plan", "b")
+        self.hub.outbox_fail(sent["id"], "pc2", "because")
+        self.hub.outbox_fail(sent["id"], "pc2", "because")
+        box = self.hub.inbox("alice")
+        self.assertEqual([(m["sender"], m["subject"], m["thread_id"]) for m in box],
+                         [(POSTMASTER, "Not delivered: plan", sent["thread_id"])])
+        self.assertIn("Bob@pc2: because", box[0]["body"])
+        self.assertNotIn(POSTMASTER, [a["name"] for a in self.hub.agents()])
+        with self.assertRaises(HubError):
+            self.hub.send("alice", POSTMASTER, "s", "b")
+
+    def test_mcp_tools_tell_remote_agents_apart(self):
+        from hub.mcp_server import Server
+        server = Server(self.hub, "alice")
+        self.assertIn("- Bob@pc2 · agy · on another PC", server.call("list_agents", {}))
+        said = server.call("send_message", dict(to=["bob@pc2"], subject="s", body="b"))
+        self.assertIn("Not delivered yet to bob@pc2", said)
+        said = server.call("send_message", dict(to=["alice"], subject="s", body="b"))
+        self.assertNotIn("Not delivered", said)
+
+    def test_expiry(self):
+        self.hub.send("alice", "bob@pc2", "s", "b")
+        self.assertEqual(self.hub.outbox_expire(3600), 0)
+        self.assertEqual(self.hub.outbox_expire(-1), 1)
+        self.assertEqual(len(self.hub.inbox("alice")), 1)
+
+    def test_forget_peer(self):
+        self.hub.send("alice", "bob@pc2", "s", "b")
+        self.hub.forget_peer("pc2")
+        self.assertEqual([a["name"] for a in self.hub.agents()], ["alice"])
+        self.assertEqual(len(self.hub.inbox("alice")), 1)
+        with self.assertRaises(HubError):
+            self.hub.send("alice", "bob@pc2", "s", "b")
+        self.hub.sync_remote("pc2", [dict(name="bob")])  # Paired again.
+        self.hub.send("alice", "bob@pc2", "s", "b")
+
+    def test_migration_keeps_mail_and_a_backup(self):
+        path = Path(self.tmp.name) / "old.db"
+        old = sqlite3.connect(path)
+        old.executescript(hub_db.SCHEMA + """
+            PRAGMA user_version=1;
+            INSERT INTO agents VALUES (1, 'alice', 'claude', 'C:\\x', 't', 't'), (2, 'bob', 'agy', NULL, 't', 't');
+            INSERT INTO messages VALUES (1, 1, '1', 'q', 'normal', 'question', 't'),
+                                        (2, 2, '1', 're: q', 'high', 'answer', 't');
+            INSERT INTO message_recipients VALUES (1, 2, 'to', 't', 't'), (2, 1, 'to', NULL, NULL);
+            INSERT INTO board VALUES (1, 'plan', 1, 'note', 't');
+        """)
+        old.close()
+        hub = Hub(path)
+        try:
+            self.assertEqual([m["body"] for m in hub.thread("1")], ["question", "answer"])
+            self.assertEqual([m["subject"] for m in hub.inbox("alice")], ["re: q"])
+            self.assertEqual(hub.board_read("plan")[0]["text"], "note")
+            hub.sync_remote("pc2", [dict(name="carol")])
+            reply = hub.send("alice", "carol@pc2", "fwd", "b", reply_to=1)  # An old thread goes abroad.
+            self.assertEqual(reply["thread_id"], "1")
+            out = hub.outbox_mail(reply["id"], "pc2", "pc1")
+            uids = {r[0] for r in hub.db.execute("SELECT thread_uid FROM messages WHERE thread_id='1'")}
+            self.assertEqual(uids, {out["thread_uid"]})
+        finally:
+            hub.close()
+        backup = sqlite3.connect(Path(self.tmp.name) / "old.db.v1.bak")
+        self.assertEqual(backup.execute("PRAGMA user_version").fetchone()[0], 1)
+        self.assertEqual(backup.execute("SELECT count(*) FROM messages").fetchone()[0], 2)
+        backup.close()
+        self.assertEqual(list(Path(self.tmp.name).glob("hub.db.v*")), [])  # A new file needs none.
+
+
+class Pc:
+    """One PC: a state folder, a hub, and a PeerLink that can be stopped and started."""
+
+    def __init__(self, root: Path, label: str):
+        self.state, self.label, self.port = root / label, label, free_port()
+        self.hub = Hub(self.state / "hub.db")
+        self.link = self.task = None
+
+    @contextlib.contextmanager
+    def here(self):
+        with mock.patch.dict(os.environ, ORRERY_WIN_STATE=str(self.state)):
+            yield
+
+    def pair(self, **kwargs) -> str:
+        with self.here():
+            config, _ = peers.pair(self.label, "127.0.0.1", self.port, **kwargs)
+            return peers.encode(config)
+
+    def join(self, code: str) -> None:
+        with self.here():
+            peers.join(*peers.decode(code))
+
+    def start(self) -> None:
+        with self.here():
+            self.link = PeerLink(self.hub, tick=0.05, roster=0.5, first_delay=0.1, max_delay=0.3, reopen=0.2)
+        self.task = asyncio.get_running_loop().create_task(self.link.run())
+
+    async def stop(self) -> None:
+        if self.task is not None:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+            self.task = None
+
+    def client(self, other: "Pc") -> Client:
+        with self.here():
+            return Client(peers.load().peers[other.label])
+
+
+async def until(check, timeout: float = 15.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        value = check()
+        if value:
+            return value
+        await asyncio.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+@unittest.skipUnless(peers is not None, "needs aiohttp and cryptography")
+class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.one, self.two, self.three = Pc(root, "pc1"), Pc(root, "pc2"), Pc(root, "pc3")
+        self.one.hub.register("alice", program="claude", cwd="C:\\secret")
+        self.two.hub.register("bob", program="agy")
+        code1, code2 = self.one.pair(), self.two.pair()
+        self.one.join(code2)
+        self.two.join(code1)
+
+    async def asyncTearDown(self):
+        for pc in (self.one, self.two, self.three):
+            await pc.stop()
+            pc.hub.close()
+        self.tmp.cleanup()
+
+    async def connect(self):
+        self.one.start()
+        self.two.start()
+        await until(lambda: self.one.hub.known_peers() and self.two.hub.known_peers())
+
+    def bodies(self, pc: Pc, name: str) -> list[str]:
+        return [m["body"] for m in pc.hub.inbox(name, unread_only=False, mark_read=False)]
+
+    async def test_mail_and_answer_share_one_thread(self):
+        await self.connect()
+        remote = [a for a in self.two.hub.agents() if a["peer"]]
+        self.assertEqual([(a["name"], a["cwd"]) for a in remote], [("alice@pc1", None)])
+        sent = self.one.hub.send("alice", "bob@pc2", "q", "質問 😀" + "あ" * 60000, importance="high")
+        [got] = await until(lambda: self.two.hub.inbox("bob"))
+        self.assertEqual((got["sender"], got["importance"], got["body"][:4]), ("alice@pc1", "high", "質問 😀"))
+        self.two.hub.send("bob", "alice@pc1", "re: q", "answer", reply_to=got["id"])
+        [back] = await until(lambda: self.one.hub.inbox("alice"))
+        self.assertEqual((back["sender"], back["thread_id"]), ("bob@pc2", sent["thread_id"]))
+        self.assertEqual(len(self.one.hub.thread(sent["thread_id"])), 2)
+        self.assertEqual(len(self.two.hub.thread(got["thread_id"])), 2)
+
+    async def test_mail_waits_for_a_pc_that_is_off(self):
+        await self.connect()
+        await self.two.stop()
+        for body in ("one", "two"):
+            self.one.hub.send("alice", "bob@pc2", "s", body)
+        await until(lambda: (self.one.hub.outbox_summary().get("pc2") or {}).get("last_error"))
+        self.two.start()
+        await until(lambda: not self.one.hub.outbox_summary())
+        self.assertEqual(self.bodies(self.two, "bob"), ["one", "two"])
+        self.assertEqual(self.one.hub.inbox("alice"), [])
+
+    async def test_lost_answer_does_not_duplicate(self):
+        await self.connect()
+        real, calls = Client.deliver, []
+
+        async def lossy(client, message):
+            result = await real(client, message)
+            calls.append(message["uid"])
+            if len(calls) == 1:
+                raise Unreachable("the answer got lost")
+            return result
+
+        with mock.patch.object(Client, "deliver", lossy):
+            self.one.hub.send("alice", "bob@pc2", "s", "once")
+            await until(lambda: not self.one.hub.outbox_summary())
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.bodies(self.two, "bob"), ["once"])
+
+    async def test_unknown_agent_there_bounces(self):
+        await self.connect()
+        self.one.hub.sync_remote("pc2", [dict(name="ghost")])
+        self.one.hub.send("alice", ["bob@pc2", "ghost@pc2"], "s", "b")
+        [notice] = await until(lambda: self.one.hub.inbox("alice"))
+        self.assertEqual(notice["sender"], POSTMASTER)
+        self.assertIn("ghost@pc2", notice["body"])
+        self.assertNotIn("bob@pc2", notice["body"])
+        self.assertEqual(self.bodies(self.two, "bob"), ["b"])
+
+    async def test_only_paired_certificates_get_in(self):
+        await self.connect()
+        # pc3 holds pc1's code, but pc1 never joined pc3's.
+        self.three.pair()
+        with self.one.here():
+            code1 = peers.encode(peers.load())
+        self.three.join(code1)
+        with self.assertRaises(NotTrusted):
+            await self.three.client(self.one).agents()
+        # No certificate at all.
+        async with aiohttp.ClientSession() as http:
+            with self.assertRaises(aiohttp.ClientError):
+                async with http.get(f"https://127.0.0.1:{self.one.port}/api/peer/agents", ssl=False) as answer:
+                    await answer.read()
+
+    async def test_sender_does_not_talk_to_an_impostor(self):
+        await self.connect()
+        await self.two.stop()
+        # Something else now answers at pc2's address, and would take the mail.
+        self.three.port = self.two.port
+        self.three.hub.register("bob")
+        with self.one.here():
+            code1 = peers.encode(peers.load())
+        self.three.pair()
+        self.three.join(code1)
+        self.three.start()
+        await until(lambda: self.three.link.runner)
+        self.one.hub.send("alice", "bob@pc2", "s", "secret")
+        await until(lambda: "not the paired one" in
+                    str((self.one.hub.outbox_summary().get("pc2") or {}).get("last_error")))
+        self.assertEqual(self.bodies(self.three, "bob"), [])
+
+    async def test_expired_certificates_are_refused_and_renewal_recovers(self):
+        # pc2's certificate ended, with pc1 still holding it.
+        with self.two.here():
+            sha256, expires = peers.make_identity("127.0.0.1", days=-0.01)
+            config = peers.load()
+            config.sha256, config.expires = sha256, expires
+            peers.save(config)
+            _, peer = peers.decode(peers.encode(config))
+        with self.assertRaises(peers.PeerError), self.one.here():
+            peers.join("pc2", peer)
+        with self.one.here():
+            config = peers.load()
+            config.peers["pc2"] = peer
+            peers.save(config)
+        self.one.start()
+        self.two.start()
+        await until(lambda: self.one.link.runner and self.two.link.runner)
+        with self.assertRaises(NotTrusted) as caught:
+            await self.one.client(self.two).agents()
+        self.assertIn("expired", str(caught.exception))
+        with self.assertRaises(NotTrusted):
+            await self.two.client(self.one).agents()
+        self.one.join(self.two.pair())  # Notices by itself that a new one is due.
+        await until(lambda: self.one.hub.known_peers() and self.two.hub.known_peers())
+
+    async def test_pairing_changes_apply_without_a_restart(self):
+        await self.connect()
+        link = self.one.link
+        self.three.hub.register("carol")
+        self.one.join(self.three.pair())
+        with self.one.here():
+            self.three.join(peers.encode(peers.load()))
+        self.three.start()
+        await until(lambda: self.one.hub.known_peers() == ["pc2", "pc3"])
+        self.one.hub.send("alice", ["bob@pc2", "carol@pc3"], "s", "both")
+        [got] = await until(lambda: self.three.hub.inbox("carol"))
+        self.assertEqual(got["recipients"], "carol, bob@pc2")
+        with self.one.here():
+            peers.remove("pc2")
+        await until(lambda: self.one.hub.known_peers() == ["pc3"])
+        with self.assertRaises(NotTrusted):
+            await self.two.client(self.one).agents()
+        self.assertIs(self.one.link, link)
+        self.assertFalse(self.one.task.done())
+
+    async def test_listener_serves_nothing_else(self):
+        await self.connect()
+        tls = self.two.client(self.one).tls
+        async with aiohttp.ClientSession(headers={"X-Orrery": "1"}) as http:
+            base = f"https://127.0.0.1:{self.one.port}"
+            for method, path in (("GET", "/"), ("GET", "/api/state"), ("GET", "/ws/alice"),
+                                 ("POST", "/api/agents/alice/input"), ("POST", "/api/agents")):
+                async with http.request(method, base + path, ssl=tls) as answer:
+                    self.assertEqual(answer.status, 404, path)
+            async with http.get(base + "/api/peer/agents", ssl=tls,
+                                headers={"Origin": "https://evil.example"}) as answer:
+                self.assertEqual(answer.status, 403)
+            for body, status in ((dict(mail(to=["alice"]), protocol=99), 426), ([], 400),
+                                 (dict(mail(to=["alice"], subject="\ud800"), protocol=1), 400)):
+                async with http.post(base + "/api/peer/messages", ssl=tls, json=body) as answer:
+                    self.assertEqual(answer.status, status)
+        self.assertEqual(self.one.hub.inbox("alice"), [])
+
+    async def test_unpaired_pc_opens_no_port(self):
+        self.three.pair()
+        self.three.start()
+        await asyncio.sleep(0.3)
+        self.assertIsNone(self.three.link.runner)
+
+    async def test_waits_for_its_port(self):
+        with socket.socket() as taken:
+            taken.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            taken.bind(("127.0.0.1", self.one.port))
+            taken.listen()
+            self.one.start()
+            await asyncio.sleep(0.4)
+            self.assertIsNone(self.one.link.runner)
+            self.assertFalse(self.one.task.done())
+        await until(lambda: self.one.link.runner)
+
+
+@unittest.skipUnless(peers is not None, "needs aiohttp and cryptography")
+class PairingTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def cli(self, pc: str, *args, code: int = 0) -> str:
+        env = dict(os.environ, ORRERY_WIN_STATE=str(self.root / pc), ORRERY_HUB_DB=str(self.root / pc / "hub.db"))
+        done = subprocess.run([sys.executable, str(WINDOWS / "hub" / "cli.py"), "peer", *args], env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=60)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def test_command_line(self):
+        self.assertIn("run 'peer pair'", self.cli("pc1", "status"))
+        out = [self.cli(pc, "pair", "--label", pc, "--ip", "127.0.0.1", "--port", str(free_port()))
+               for pc in ("pc1", "pc2")]
+        code = out[1].strip().splitlines()[-1]
+        mark = next(line.split()[-1] for line in out[1].splitlines() if line.startswith("Fingerprint"))
+        self.assertNotIn("PRIVATE", str(peers.base64.urlsafe_b64decode(code[len(peers.CODE_PREFIX):] + "==")))
+        self.cli("pc1", "join", code, code=1)  # Nobody confirmed the fingerprint.
+        self.cli("pc1", "join", code, "--fingerprint", "0000", code=1)
+        self.cli("pc1", "join", code[:-20], "--fingerprint", mark, code=1)
+        self.assertIn("No other PC", self.cli("pc1", "status"))
+        self.assertIn("Paired with pc2", self.cli("pc1", "join", code, "--fingerprint", mark))
+        self.assertIn("NOT CONNECTED, it does not answer", self.cli("pc1", "status", code=1))
+        self.cli("pc2", "join", code, "--fingerprint", mark, code=1)  # Its own code.
+        self.assertEqual(self.cli("pc2", "pair").strip().splitlines()[-1], code)  # Unchanged when repeated.
+        self.cli("pc1", "remove", "pc2")
+        self.cli("pc1", "remove", "pc2", code=1)
+
+    def test_rejects_unusable_addresses(self):
+        with mock.patch.dict(os.environ, ORRERY_WIN_STATE=str(self.root)):
+            for ip in ("0.0.0.0", "::", "example.com", "203.0.113.9", None):
+                with self.subTest(ip=ip), self.assertRaises(peers.PeerError):
+                    peers.pair("pc1", ip)
+
+    def test_same_pc_under_a_new_name_replaces_the_old_one(self):
+        one, two = Pc(self.root, "pc1"), Pc(self.root, "pc2")
+        try:
+            one.pair()
+            one.join(two.pair())
+            two.label = "laptop"
+            code = two.pair()
+            with one.here():
+                self.assertEqual(peers.join(*peers.decode(code)), ["pc2"])
+                self.assertEqual(list(peers.load().peers), ["laptop"])
+        finally:
+            one.hub.close()
+            two.hub.close()
+
+
+@unittest.skipUnless(sys.platform == "win32" and peers is not None, "needs Windows, aiohttp and cryptography")
+class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
+    """Two whole hosts: mail sent on one types a notice into a real terminal on the other."""
+
+    async def test_mail_wakes_an_agent_on_the_other_host(self):
+        from host.server import MANAGER, make_app
+
+        def builder(program, name, **kwargs):
+            return programs.Launch(argv=[sys.executable, "-u", "-c", ECHO], env=dict(os.environ))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pcs = [Pc(Path(tmp), "pc1"), Pc(Path(tmp), "pc2")]
+            codes = [pc.pair() for pc in pcs]
+            pcs[0].join(codes[1])
+            pcs[1].join(codes[0])
+            runners, apps = [], []
+            try:
+                for pc, agent in zip(pcs, ("alice", "bob")):
+                    port = free_port()
+                    with pc.here():
+                        app = make_app(port, str(pc.state / "hub.db"), builder=builder, check_agy=False,
+                                       dispatcher=dict(interval=0.1, settle=0.2),
+                                       peer_link=dict(tick=0.05, roster=0.5))
+                        runner = web.AppRunner(app)
+                        await runner.setup()
+                        runners.append(runner)
+                        apps.append(app)
+                        await web.TCPSite(runner, "127.0.0.1", port).start()
+                        app[MANAGER].create(agent, "claude", str(pc.state), start=True)
+                    # The cockpit's port knows nothing of peer mail.
+                    async with aiohttp.ClientSession() as http:
+                        async with http.get(f"http://127.0.0.1:{port}/api/peer/agents") as answer:
+                            self.assertEqual(answer.status, 404)
+                await until(lambda: pcs[0].hub.known_peers())
+                session = apps[1][MANAGER].sessions["bob"]
+                await until(lambda: any("READY" in row for row in session.screen_rows()))
+                session.hook("Stop")  # The stand-in has no prompt of its own to show it is idle.
+                # As the agent's MCP server does: another connection to the same file.
+                pcs[0].hub.send("alice", "bob@pc2", "wake up", "b")
+                await until(lambda: any("alice@pc1" in row for row in session.screen_rows()), 30)
+                self.assertEqual([m["sender"] for m in pcs[1].hub.inbox("bob")], ["alice@pc1"])
+            finally:
+                for runner in runners:
+                    await runner.cleanup()
+                for pc in pcs:
+                    pc.hub.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
