@@ -195,7 +195,7 @@ class OpenCodeAdapter(AgentAdapter):
     }
     exe_env = "ORRERY_OPENCODE"
     supports_model = True
-    model_placeholder = "空欄なら既定（例: ollama/qwen3:32b）"
+    model_placeholder = "モデルを探す・名前を入力（例: ollama/qwen3:32b）"
     model_hint = "provider/model 形式。起動後も端末の Ctrl+X M で変更できます。"
     supports_history = False
     image_paste_key = None
@@ -214,8 +214,8 @@ class OpenCodeAdapter(AgentAdapter):
             ctx.env.get("OPENCODE_CONFIG_CONTENT"), ctx.server_args, ctx.model or None)
         return Launch(argv=argv + list(ctx.extra_args or []), env=ctx.env, conversation=conversation)
 
-    def available_models(self) -> list[str]:
-        return opencode_models()
+    def available_models(self) -> list[dict]:
+        return [dict(id=name, label=name, efforts=[]) for name in opencode_models()]
 
     def valid_conversation(self, conversation: object) -> bool:
         return valid_opencode(conversation)

@@ -98,6 +98,10 @@ function el(tag, props = {}, ...children) {
 function same(a, b) { return a != null && b != null && a.toLowerCase() === b.toLowerCase(); }
 function current() { return state.agents.find((a) => same(a.name, selected)) || null; }
 function stateOf(agent) { return agent.status === 'running' ? agent.activity : agent.status; }
+/** The model an agent answers with, else the one it was created with. */
+function modelOf(agent) { return agent.model_used || agent.model || ''; }
+function effortOf(agent) { return agent.effort_used || agent.effort || ''; }
+function shortModel(agent) { return modelOf(agent).split('/').pop() || modelOf(agent); }
 function folderName(path) { return (path || '').split(/[\\/]/).filter(Boolean).pop() || path; }
 function adapterList() { return Array.isArray(state.adapters) ? state.adapters : []; }
 function adapterOf(program) { return adapterList().find((a) => a.id === program) || null; }
@@ -203,14 +207,14 @@ function renderAgents() {
   list.replaceChildren();
   $('m-agents-empty').hidden = state.agents.length > 0;
   for (const agent of state.agents) {
-    const hay = `${agent.name} ${programLabel(agent.program)} ${agent.model || ''} ${agent.cwd}`.toLowerCase();
+    const hay = `${agent.name} ${programLabel(agent.program)} ${modelOf(agent)} ${agent.cwd}`.toLowerCase();
     if (q && !hay.includes(q)) continue;
     const s = stateOf(agent);
     const running = agent.status === 'running';
     const card = el('li', {
       className: `m-card${same(agent.name, selected) ? ' selected' : ''}${s === 'attention' ? ' attention' : ''}`,
     });
-    const subParts = [agent.model ? (agent.model.split('/').pop() || agent.model) : '', folderName(agent.cwd)].filter(Boolean);
+    const subParts = [shortModel(agent), effortOf(agent), folderName(agent.cwd)].filter(Boolean);
     const top = el('div', {className: 'm-card-top'},
       face(agent),
       el('div', {className: 'm-card-info'},
@@ -472,42 +476,6 @@ function renderMail() {
   }
 }
 
-let lastAdaptersSig = '';
-let lastModelsSig = '';
-function renderAdapters() {
-  const list = adapterList();
-  const sig = list.map((a) => `${a.id}:${a.label}`).join('\n');
-  const form = $('m-create-form');
-  if (form && sig && sig !== lastAdaptersSig) {
-    lastAdaptersSig = sig;
-    const selectEl = form.elements.program;
-    const prev = selectEl.value;
-    selectEl.replaceChildren(...list.map((a) => el('option', {value: a.id, textContent: a.label})));
-    if (prev && list.some((a) => a.id === prev)) selectEl.value = prev;
-  }
-  syncModelField();
-}
-
-function syncModelField() {
-  const form = $('m-create-form');
-  const field = $('m-model-field');
-  if (!form || !field) return;
-  const adapter = adapterOf(form.elements.program.value);
-  const supported = Boolean(adapter && adapter.supports_model);
-  field.hidden = !supported;
-  if (!supported) return;
-  const input = form.elements.model;
-  if (input) input.placeholder = adapter.model_placeholder || '';
-  const hint = $('m-model-hint');
-  if (hint) hint.textContent = adapter.model_hint || '';
-  const models = Array.isArray(adapter.models) ? adapter.models : [];
-  const sig = `${adapter.id}\n${models.join('\n')}`;
-  if (sig === lastModelsSig) return;
-  lastModelsSig = sig;
-  const datalist = $('m-model-options');
-  if (datalist) datalist.replaceChildren(...models.map((m) => el('option', {value: m})));
-}
-
 async function refresh() {
   try {
     state = await api('GET', '/api/state');
@@ -516,7 +484,7 @@ async function refresh() {
   }
   if (selected && !current()) selected = null;
   if (!selected && state.agents.length) selected = state.agents[0].name;
-  renderAdapters();
+  launcher.update(state);
   renderSummary();
   renderAgents();
   renderChatHeader();
@@ -724,39 +692,14 @@ $('m-btn-copy-name').addEventListener('click', async () => {
   if (await copyText(agent.name)) flashCopied($('m-btn-copy-name'));
 });
 
-$('m-new-btn').addEventListener('click', () => {
-  $('m-create-error').hidden = true;
-  syncModelField();
-  $('m-create').showModal();
-});
-
-$('m-create-form').elements.program.addEventListener('change', syncModelField);
-
-$('m-create-form').addEventListener('submit', async (event) => {
-  if (event.submitter && event.submitter.value === 'cancel') return;
-  event.preventDefault();
-  const form = new FormData(event.target);
-  try {
-    const created = await api('POST', '/api/agents', {
-      name: form.get('name').trim(),
-      program: form.get('program'),
-      cwd: form.get('cwd').trim(),
-      model: (form.get('model') || '').trim(),
-      resume: form.get('resume') === 'on',
-      start: true,
-      rows: 30,
-      cols: 100,
-    });
-    $('m-create').close();
-    event.target.reset();
-    syncModelField();
+const launcher = OrreryLauncher.mount($('m-create'), {
+  async create(values) {
+    const created = await api('POST', '/api/agents', {...values, start: true, rows: 30, cols: 100});
     selectAgent(created.name, true);
-    await refresh();
-  } catch (err) {
-    $('m-create-error').textContent = err.message;
-    $('m-create-error').hidden = false;
-  }
+    refresh();
+  },
 });
+$('m-new-btn').addEventListener('click', () => launcher.open());
 
 if (new URLSearchParams(location.search).get('agent')) {
   switchTab('chat');

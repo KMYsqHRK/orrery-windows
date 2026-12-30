@@ -84,14 +84,16 @@ def _append_agy_record(items: list[dict], raw: str) -> None:
                 tools.append({"name": tname, "summary": tool_summary(tname, call.get("args"))})
         if not text and not tools:
             return
+        model = str(rec.get("model") or "")
         if not text and tools and items and items[-1]["role"] == "assistant":
             items[-1]["tools"].extend(tools)
+            items[-1]["model"] = model or items[-1].get("model", "")
             if ts:
                 items[-1]["ts"] = ts
         else:
             clipped, truncated = clip_history_text(text) if text else ("", False)
             items.append({"role": "assistant", "text": clipped, "tools": tools, "ts": ts,
-                          "truncated": truncated or content_truncated})
+                          "truncated": truncated or content_truncated, "model": model})
 
 
 def agy_brain() -> Path:
@@ -180,6 +182,37 @@ def hub_registration(listing: str, server: Path = MCP_SERVER) -> bool | str:
     return False
 
 
+EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
+
+
+def split_effort(model: str) -> tuple[str, str | None]:
+    """agy names a model and its effort in one: gemini-x-high is gemini-x at high."""
+    family, _, level = model.rpartition("-")
+    return (family, level) if family and level in EFFORTS else (model, None)
+
+
+def model_choices(listing: str) -> list[dict]:
+    """The models in ``agy models``, each once with the efforts it comes in.
+
+    One line each: the id, a tab and its display name, as in "Gemini X (High)".
+    """
+    found: dict[str, dict] = {}
+    for line in listing.splitlines():
+        name, tab, label = line.partition("\t")
+        name, label = name.strip(), label.strip()
+        if not tab or not name:
+            continue
+        family, effort = split_effort(name)
+        if effort:
+            label = re.sub(r"\s*\([^()]*\)$", "", label)
+        choice = found.setdefault(family, dict(id=family, label=label or family, efforts=[]))
+        if effort and effort not in choice["efforts"]:
+            choice["efforts"].append(effort)
+    for choice in found.values():
+        choice["efforts"].sort(key=EFFORTS.index)
+    return list(found.values())
+
+
 class AgyAdapter(AgentAdapter):
     id = "agy"
     label = "Antigravity"
@@ -194,12 +227,52 @@ class AgyAdapter(AgentAdapter):
         "compact": "AG",
     }
     exe_env = "ORRERY_AGY"
-    supports_model = False
+    supports_model = True
+    model_placeholder = "モデルを探す・名前を入力"
+    efforts = ("low", "medium", "high")  # What its models have in common.
+    known_efforts = EFFORTS  # The roster is read before `agy models` has answered.
     supports_history = True
     image_paste_key = "\x16"
     intercept_ctrl_v = False
     cli_exe_names = frozenset({"agy.exe"})
     client_keywords = ("antigravity", "agy", "jetski", "gemini")
+
+    def __init__(self) -> None:
+        self._models: list[dict] = []
+
+    def available_models(self) -> list[dict]:
+        return list(self._models)
+
+    def refresh_models(self, *, runner=None) -> bool:
+        """Ask ``agy models``, which goes online: 5 to 21 seconds when measured.
+
+        A host that is stopped meanwhile waits for it, hence the short timeout.
+        """
+        exe = self.find_executable()
+        if exe is None:
+            return False
+        run = runner or subprocess.run
+        try:
+            done = run([exe, "models"], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=45, creationflags=NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        found = model_choices(done.stdout) if done.returncode == 0 else []
+        if found:
+            self._models = found
+        return bool(found)
+
+    def clean_choice(self, model: object, effort: object) -> tuple[str | None, str | None]:
+        name = self.clean_model(model)
+        if name:
+            # Given both, agy goes by the name and ignores --effort.
+            name, named = split_effort(name)
+            effort = effort or named
+        return super().clean_choice(name, effort)
+
+    def model_used(self, conversation: str | None) -> tuple[str | None, str | None]:
+        model, effort = super().model_used(conversation)
+        return split_effort(model) if model else (None, effort)
 
     def find_executable(self) -> str | None:
         found = super().find_executable()
@@ -221,6 +294,10 @@ class AgyAdapter(AgentAdapter):
             conversation = ctx.conversation
         else:
             conversation = None  # Found once its file appears (track_conversations).
+        if ctx.model:
+            argv += ["--model", ctx.model]
+        if ctx.effort:
+            argv += ["--effort", ctx.effort]
         return Launch(argv=argv + list(ctx.extra_args or []), env=ctx.env, conversation=conversation)
 
     def transcript_path(self, conversation_id: str) -> Path | None:

@@ -99,6 +99,15 @@ class BuildTest(unittest.TestCase):
         claude = programs.build("claude", "alice")
         self.assertNotIn("AGY_CLI_DISABLE_AUTO_UPDATE", claude.env)
 
+    def test_model_is_passed_on_every_start(self):
+        for program in ("claude", "agy"):
+            for resume in (False, True):
+                launch = programs.build(program, "alice", resume=resume, model="some-model")
+                self.assertEqual(self.flag(launch, "--model"), "some-model")
+            self.assertIsNone(self.flag(programs.build(program, "alice"), "--model"))
+            self.assertIsNone(self.flag(programs.build(program, "alice"), "--effort"))
+            self.assertEqual(self.flag(programs.build(program, "alice", effort="low"), "--effort"), "low")
+
     def test_agy_helper_subprocesses_use_no_window(self):
         from unittest import mock
 

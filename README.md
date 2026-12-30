@@ -39,7 +39,10 @@ start.cmd
 
 必要な Python パッケージが自動でインストールされ、ブラウザで `http://127.0.0.1:8791/` が開きます。
 
-1. 画面の **NEW AGENT** から CLI（Claude Code / Antigravity / OpenCode）と作業フォルダを選びます（名前を空にすると自動で付きます）。OpenCode を選ぶと、任意で初期モデル（`provider/model` 形式。`~/.config/opencode/opencode.json` / `opencode.jsonc` の設定が候補に出ます）も指定でき、起動後も端末の `Ctrl+X M` で切り替えられます。
+1. 画面の **NEW AGENT** を開き、CLI（Claude Code / Antigravity / OpenCode）と作業フォルダを選びます（名前を空にすると自動で付きます）。モデルとエフォート（考える深さ）も別々に選べ、「既定」なら CLI の設定のままです。選んだ内容は、停止後の START / RESUME でも使われます。左の一覧と Planetarium には、Claude Code と Antigravity では最後の返答に使われたモデルとエフォートが出ます（端末の `/model` や `/effort` で変えると、次の返答から変わります）。
+   - **Claude Code**：Opus 5.5 のようにバージョンを決めるか、「Opus（最新）」のように系列の最新モデルを選びます。候補にないモデルは、`claude-` で始まる正式名を入力します。
+   - **Antigravity**：`agy models` の一覧から選びます（host の起動後に取得するため、出るまで 30 秒ほどかかることがあります。その後も 1 時間ごとに更新します）。選べるエフォートはモデルによって違います。
+   - **OpenCode**：`~/.config/opencode/opencode.json` / `opencode.jsonc` の設定から選ぶか、`provider/model` 形式で入力します。エフォートの指定はありません。起動後も端末の `Ctrl+X M` で切り替えられます。
 2. Antigravity を使う場合は、画面上部に表示される **REGISTER** を押して MCP を登録します（Claude Code と OpenCode は起動時に自動で繋がります。OpenCode は `--standalone --session <id>` と `OPENCODE_CONFIG_CONTENT` でエージェントごとに独立サーバー・固有セッション・`orrery-hub` MCP と許可ルールを注入するため、既存の `opencode.json` 設定を壊さず全体登録も不要です）。
 3. ツール呼び出しの確認を省きたい場合、Antigravity は `~/.gemini/antigravity-cli/settings.json` の `permissions.allow` に `mcp(orrery-hub/*)` を追加してください。
 

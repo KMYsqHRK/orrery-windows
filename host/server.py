@@ -51,6 +51,8 @@ WEB = WINDOWS / "web"
 VENDOR = REPO / "bridge" / "vendor"
 ICONS = REPO / "bridge" / "assets"
 PORTRAITS = portraits.PORTRAITS  # Licenses per image: CREDITS.md.
+MODELS_EVERY = 3600.0  # Seconds until the CLIs are asked for their models again,
+MODELS_RETRY = 600.0   # or until one that could not tell is.
 MANAGER = web.AppKey("manager", Manager)
 SETTINGS = web.AppKey("settings", dict)
 TOKEN_COOKIE = "orrery_token"
@@ -319,7 +321,7 @@ async def state(request):
         agy_hub=app[SETTINGS].get("agy_hub"),
         adapters=adapter_meta,
         programs={m["id"]: m["available"] for m in adapter_meta},
-        opencode_models=opencode_meta["models"] if opencode_meta else [],
+        opencode_models=[m["id"] for m in opencode_meta["models"]] if opencode_meta else [],
         # xterm.js leaves reflow to ConPTY when it knows the Windows build.
         windows_build=sys.getwindowsversion().build if sys.platform == "win32" else None,
         hub_db=str(app[MANAGER].hub.path)))
@@ -347,7 +349,8 @@ async def create_agent(request):
                                start=bool(data.get("start", True)), resume=bool(data.get("resume")),
                                rows=int(data.get("rows") or 30), cols=int(data.get("cols") or 120),
                                extra_args=data.get("extra_args"),
-                               model=raw_model if isinstance(raw_model, str) else None)
+                               model=raw_model if isinstance(raw_model, str) else None,
+                               effort=data.get("effort"))
     except (HubError, FileNotFoundError, ValueError) as exc:
         return error(str(exc))
     except OSError as exc:
@@ -616,6 +619,21 @@ async def terminal(request):
     return ws
 
 
+async def fetch_models() -> None:
+    """Keep the model suggestions current: vendors add and retire models while the host runs."""
+    loop = asyncio.get_running_loop()
+    while True:
+        failed = False  # Offline or signed out, say; the suggestions so far stay.
+        for adapter in adapters.all_adapters():
+            try:
+                if adapter.find_executable() and not await loop.run_in_executor(None, adapter.refresh_models):
+                    failed = True
+            except Exception as exc:  # One bad answer must not stop the next round.
+                print(f"models of {adapter.id}: {exc!r}", file=sys.stderr, flush=True)
+                failed = True
+        await asyncio.sleep(MODELS_RETRY if failed else MODELS_EVERY)
+
+
 async def on_startup(app):
     loop = asyncio.get_running_loop()
     settings = app[SETTINGS]
@@ -631,22 +649,24 @@ async def on_startup(app):
     settings["peer_task"] = loop.create_task(link.run())
     settings["tracker_task"] = loop.create_task(track_conversations(app[MANAGER]))
     if settings.get("check_agy", True):
+        settings["models_task"] = loop.create_task(fetch_models())
         settings["agy_hub"] = await loop.run_in_executor(None, programs.agy_hub_registered)
 
 
 async def track_conversations(manager, interval: float = 3.0):
-    """Keep each adapter's conversation ids current (Manager.track_conversations)."""
+    """Keep each agent's conversation id and model current."""
     loop = asyncio.get_running_loop()
     while True:
-        try:
-            await loop.run_in_executor(None, manager.track_conversations)
-        except Exception as exc:  # A bad scan must not stop the next one.
-            print(f"conversation tracker: {exc!r}", file=sys.stderr, flush=True)
+        for scan in (manager.track_conversations, manager.track_models):
+            try:
+                await loop.run_in_executor(None, scan)
+            except Exception as exc:  # A bad scan must not stop the next one.
+                print(f"conversation tracker: {exc!r}", file=sys.stderr, flush=True)
         await asyncio.sleep(interval)
 
 
 async def on_shutdown(app):
-    names = ("dispatcher_task", "tracker_task", "peer_task")
+    names = ("dispatcher_task", "tracker_task", "peer_task", "models_task")
     # Some are missing when startup failed halfway.
     tasks = [task for task in map(app[SETTINGS].get, names) if task is not None]
     for task in tasks:

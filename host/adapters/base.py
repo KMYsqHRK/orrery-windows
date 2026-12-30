@@ -61,6 +61,7 @@ class LaunchContext:
     resume: bool = False
     conversation: str | None = None
     model: str | None = None
+    effort: str | None = None
     hub_db: str | None = None
     host_url: str | None = None
     host_token: str | None = None
@@ -276,6 +277,10 @@ class AgentAdapter:
     supports_model: bool = False
     model_placeholder: str = ""
     model_hint: str = ""
+    # How hard the CLI can be told to think, for its default model and one it does not list.
+    efforts: tuple[str, ...] = ()
+    # What else is accepted for a model it does not list (yet), where that is more.
+    known_efforts: tuple[str, ...] = ()
     supports_history: bool = False
     image_paste_key: str | None = None
     intercept_ctrl_v: bool = False
@@ -297,6 +302,7 @@ class AgentAdapter:
             "model_placeholder": self.model_placeholder,
             "model_hint": self.model_hint,
             "models": self.available_models() if self.supports_model else [],
+            "efforts": list(self.efforts),
             "supports_history": self.supports_history,
             "image_paste_key": self.image_paste_key,
             "intercept_ctrl_v": self.intercept_ctrl_v,
@@ -318,8 +324,19 @@ class AgentAdapter:
     def build_launch(self, exe: str, ctx: LaunchContext) -> Launch:
         raise NotImplementedError
 
-    def available_models(self) -> list[str]:
+    def available_models(self) -> list[dict]:
+        """The models to choose from: ``id``, ``label`` and the ``efforts`` each takes.
+
+        Must not block (every state poll reads it).
+        """
         return []
+
+    def refresh_models(self) -> bool:
+        """Fetch what available_models() gives, where that takes a while. Blocking.
+
+        False if it failed and is worth another try later.
+        """
+        return True
 
     def clean_model(self, model: object) -> str | None:
         if not self.supports_model or not isinstance(model, str):
@@ -329,7 +346,32 @@ class AgentAdapter:
             return None
         if len(text) > MAX_MODEL_LEN:
             raise ValueError(f"model name must be at most {MAX_MODEL_LEN} characters")
+        if text.startswith("-") or not text.isprintable():
+            raise ValueError("model name must not start with '-' or hold control characters")
         return text
+
+    def clean_choice(self, model: object, effort: object) -> tuple[str | None, str | None]:
+        """The model and effort to start the CLI with, each None for its default."""
+        name = self.clean_model(model)
+        level = effort.strip().lower() if isinstance(effort, str) else ""
+        if not level:
+            return name, None
+        listed = next((m for m in self.available_models() if m["id"] == name), None) if name else None
+        allowed = listed["efforts"] if listed else self.known_efforts or self.efforts
+        if level not in allowed:
+            raise ValueError(f"effort for {name or self.label} must be one of {', '.join(allowed)}" if allowed
+                             else f"{name or self.label} has no effort to choose")
+        return name, level
+
+    def model_used(self, conversation: str | None) -> tuple[str | None, str | None]:
+        """Model and effort of the latest answer in the conversation, as far as
+        its transcript tells. Blocking."""
+        path = self.transcript_path(conversation) if self.supports_history and conversation else None
+        if path is None:
+            return None, None
+        items = self.read_history(conversation, limit=300, path=path)
+        return next(((item["model"], item.get("effort") or None)
+                     for item in reversed(items) if item.get("model")), (None, None))
 
     # Conversations, history & background tracking -----------------------
 

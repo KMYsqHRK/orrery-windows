@@ -12,6 +12,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/web/mobile.css">
 <link rel="stylesheet" href="/web/graph.css">
+<link rel="stylesheet" href="/web/launcher.css">
 </head>
 <body>
 <header class="m-top">
@@ -117,31 +118,10 @@
   </button>
 </nav>
 
-<dialog id="m-create">
-  <form method="dialog" id="m-create-form">
-    <h2>NEW AGENT</h2>
-    <label>名前<input name="name" pattern="[A-Za-z][A-Za-z0-9_.\-]{0,63}" placeholder="空欄なら自動命名" autocomplete="off"></label>
-    <label>CLI
-      <select name="program"></select>
-    </label>
-    <label id="m-model-field" hidden>モデル（任意）
-      <input name="model" list="m-model-options" placeholder="" autocomplete="off">
-      <datalist id="m-model-options"></datalist>
-      <span id="m-model-hint" class="m-field-hint"></span>
-    </label>
-    <label>作業フォルダ（PC 上のパス）
-      <input name="cwd" required placeholder="C:\path\to\project" autocomplete="off">
-    </label>
-    <label class="m-check"><input type="checkbox" name="resume"> 直前の会話を続ける</label>
-    <p id="m-create-error" class="m-error" hidden></p>
-    <div class="m-dialog-actions">
-      <button value="cancel" class="m-btn" formnovalidate>CANCEL</button>
-      <button value="ok" class="m-btn accent">CREATE</button>
-    </div>
-  </form>
-</dialog>
+<dialog id="m-create"></dialog>
 
 <script src="/web/graph.js"></script>
+<script src="/web/launcher.js"></script>
 <script src="/web/mobile.js"></script>
 </body>
 </html>

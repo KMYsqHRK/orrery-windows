@@ -21,7 +21,7 @@ window.OrreryGraph = (function () {
   const LOCAL_COLOR = '242 182 90';
   const PEER_COLORS = ['98 194 202', '164 152 234', '226 130 150', '140 190 110', '110 160 230', '214 150 220'];
   const SMALL = {r: 11, cellW: 60, cellH: 46, font: 9, chars: 11, blob: 50, maxZoom: 1.2, drift: 1.5, specks: 9, large: false};
-  const LARGE = {r: 26, cellW: 118, cellH: 100, font: 14, chars: 14, blob: 118, maxZoom: 1.35, drift: 4, specks: 22, large: true};
+  const LARGE = {r: 26, cellW: 122, cellH: 112, font: 14, chars: 14, blob: 118, maxZoom: 1.35, drift: 4, specks: 22, large: true};
   const still = window.matchMedia('(prefers-reduced-motion: reduce)');
   let serial = 0;
 
@@ -86,13 +86,14 @@ window.OrreryGraph = (function () {
             name: a.name, group: '', portrait: a.portrait, provider: provider(a.program),
             work: activity === 'busy' || activity === 'starting', ask: activity === 'attention',
             off: a.status !== 'running', note: (a.cwd || '').split(/[\\/]/).filter(Boolean).pop() || '',
+            model: [(a.model_used || a.model || '').split('/').pop() || a.model_used || a.model, a.effort_used || a.effort].filter(Boolean).join(' · '),
           });
         }
         for (const a of state.remote_agents || []) {
           if (a.connected) model.groups.get(a.peer).online = true;
           next.set(key(a.name), {
             name: a.name, group: a.peer, portrait: a.portrait, provider: provider(a.program),
-            work: false, ask: false, off: !a.connected, note: '',
+            work: false, ask: false, off: !a.connected, note: '', model: '',
           });
         }
         if (!next.size || ![...next.values()].some((a) => a.group === '')) model.groups.delete('');
@@ -214,7 +215,7 @@ window.OrreryGraph = (function () {
       const status = agent.ask ? '確認待ち' : agent.work ? '作業中' : agent.off ? (agent.group ? '未接続' : '停止') : agent.group ? '接続中' : '待機中';
       node.el.setAttribute('aria-label', `${agent.name}、${status}`);
       const parts = [
-        svg('title', {}, [agent.name, agent.note, agent.provider.label, status].filter(Boolean).join(' · ')),
+        svg('title', {}, [agent.name, agent.note, agent.model || agent.provider.label, status].filter(Boolean).join(' · ')),
         svg('circle', {class: 'og-hit', r: r * 1.35}),
       ];
       if (model.selected === node.name) parts.push(svg('circle', {class: 'og-selected', r: r * 1.42}));
@@ -245,8 +246,10 @@ window.OrreryGraph = (function () {
           svg('circle', {r: r * .42}), svg('text', {y: r * .24, 'font-size': r * .66}, '!')));
       }
       parts.push(svg('text', {class: 'og-name', y: r + size.font * 1.35, 'font-size': size.font}, short(bare(agent.name), size.chars)));
-      if (large && agent.note) {
-        parts.push(svg('text', {class: 'og-note', y: r + size.font * 2.4, 'font-size': size.font * .74}, short(agent.note, 18)));
+      if (large) {
+        [agent.model, agent.note].filter(Boolean).forEach((text, i) => {
+          parts.push(svg('text', {class: 'og-note', y: r + size.font * (2.4 + i * .95), 'font-size': size.font * .74}, short(text, 26)));
+        });
       }
       node.el.replaceChildren(...parts);
     }
@@ -333,7 +336,7 @@ window.OrreryGraph = (function () {
         top = Math.min(top, n.y); bottom = Math.max(bottom, n.y);
       }
       left -= size.cellW * .55; right += size.cellW * .55;
-      top -= size.r * 1.5 + size.font * 2.2; bottom += size.r + size.font * 3;
+      top -= size.r * 1.5 + size.font * 2.2; bottom += size.r + size.font * 3.7;
       const k = Math.min(width / (right - left), height / (bottom - top), size.maxZoom);
       const goal = {k, x: width / 2 - (left + right) / 2 * k, y: height / 2 - (top + bottom) / 2 * k};
       for (const part of ['k', 'x', 'y']) camera[part] += (goal[part] - camera[part]) * (camera.ready ? ease : 1);

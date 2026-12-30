@@ -329,6 +329,112 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         async with self.http.get(self.base + "/api/state") as response:
             self.assertIsNone((await response.json())["node"])  # Not paired: this PC has no name.
 
+    async def test_state_tells_the_model_in_use(self):
+        from unittest import mock
+
+        from host.server import MANAGER
+
+        manager = self.app[MANAGER]
+        agent = manager.create("alice", "claude", self.tmp.name, model="opus", effort="low")
+        agent.conversation = "one"
+
+        async def shown():
+            async with self.http.get(self.base + "/api/state") as response:
+                (row,) = (await response.json())["agents"]
+            return row["model"], row["effort"], row["model_used"], row["effort_used"]
+
+        self.assertEqual(await shown(), ("opus", "low", None, None))  # It has not answered yet.
+        with mock.patch("host.adapters.CLAUDE.model_used", return_value=("claude-x", "high")) as used:
+            manager.track_models()
+            manager.track_models()
+        self.assertEqual(used.call_count, 1)  # Stopped: read once.
+        self.assertEqual(await shown(), ("opus", "low", "claude-x", "high"))
+        agent.conversation = "two"
+        self.assertEqual(await shown(), ("opus", "low", None, None))
+
+    async def test_effort_is_kept_for_the_next_start(self):
+        from host.server import MANAGER
+        from host.sessions import Manager
+
+        status, _ = await self.post("/api/agents", dict(name="alice", program="claude", cwd=self.tmp.name,
+                                                        model="opus", effort="low"))
+        self.assertEqual(status, 200)
+        self.assertEqual((self.launches[-1][2]["model"], self.launches[-1][2]["effort"]), ("opus", "low"))
+        for program, effort in (("claude", "turbo"), ("opencode", "low")):
+            status, answer = await self.post("/api/agents", dict(name="bob", program=program, cwd=self.tmp.name,
+                                                                 effort=effort))
+            self.assertEqual(status, 400, answer)
+        manager = self.app[MANAGER]
+        again = Manager(manager.loop, hub_db=manager.hub_db)
+        try:
+            self.assertEqual((again.agents["alice"].model, again.agents["alice"].effort), ("opus", "low"))
+        finally:
+            again.hub.close()
+
+    async def test_a_restart_keeps_choices_before_the_models_are_known(self):
+        import json
+        from unittest import mock
+
+        from host import adapters
+        from host.server import MANAGER
+        from host.sessions import Manager
+
+        manager = self.app[MANAGER]
+        listed = [dict(id="gemini-a", label="A", efforts=["low", "xhigh"])]
+        with mock.patch.object(adapters.AGY, "_models", listed):
+            manager.create("alice", "agy", self.tmp.name, model="gemini-a", effort="xhigh")
+        rows = json.loads(manager.path.read_text(encoding="utf-8"))
+        rows += [dict(rows[0], name="bob", model="gemini-a-xhigh", effort=None),  # As 1.5.2 first saved it.
+                 dict(rows[0], name="carol", program="claude", model="opus", effort="gone")]
+        manager.path.write_text(json.dumps(rows), encoding="utf-8")
+        with mock.patch.object(adapters.AGY, "_models", []):  # agy models takes a while after the start.
+            again = Manager(manager.loop, hub_db=manager.hub_db)
+        try:
+            self.assertEqual({a.name: (a.model, a.effort) for a in again.agents.values()},
+                             {"alice": ("gemini-a", "xhigh"), "bob": ("gemini-a", "xhigh"), "carol": ("opus", None)})
+        finally:
+            again.hub.close()
+
+    async def test_the_last_answer_before_a_stop_still_tells_its_model(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from host.server import MANAGER
+
+        manager = self.app[MANAGER]
+        manager.create("alice", "claude", self.tmp.name)
+        session = manager.sessions["alice"] = SimpleNamespace(status="running", stop=lambda: None)
+        with mock.patch("host.adapters.CLAUDE.model_used", side_effect=[(None, None), ("claude-x", None)]) as used:
+            manager.track_models()
+            session.status = "exited"  # It answered and stopped since that scan.
+            manager.track_models()
+            manager.track_models()
+        self.assertEqual(used.call_count, 2)
+        self.assertEqual(manager.models_used["alice"][2], ("claude-x", None))
+        manager.sessions.pop("alice")
+
+    async def test_a_new_agent_does_not_take_over_its_namesakes_model(self):
+        from unittest import mock
+
+        from host.server import MANAGER
+
+        manager = self.app[MANAGER]
+        manager.create("alice", "claude", self.tmp.name)
+
+        def replaced_meanwhile(conversation):
+            manager.remove("alice")
+            manager.create("alice", "claude", self.tmp.name)
+            return "claude-old", None
+
+        with mock.patch("host.adapters.CLAUDE.model_used", side_effect=replaced_meanwhile):
+            manager.track_models()
+        self.assertEqual(manager._model_used("alice", manager.agents["alice"]), (None, None))
+        with mock.patch("host.adapters.CLAUDE.model_used", return_value=("claude-new", None)):
+            manager.track_models()
+        self.assertEqual(manager._model_used("alice", manager.agents["alice"]), ("claude-new", None))
+        manager.remove("alice")
+        self.assertNotIn("alice", manager.models_used)
+
     async def test_blank_name_gets_an_unused_scientist(self):
         from host import portraits
         from host.server import MANAGER

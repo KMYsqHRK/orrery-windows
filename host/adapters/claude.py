@@ -127,19 +127,48 @@ def _append_record(items: list[dict], raw: str) -> None:
         text = "\n\n".join(texts)
         if not text and not tools:
             return
+        model = str(msg.get("model") or "")
+        if model.startswith("<"):
+            model = ""  # "<synthetic>": Claude Code wrote this itself, an error say.
+        effort = str(rec.get("effort") or "")
         if not text and tools and items and items[-1]["role"] == "assistant":
             items[-1]["tools"].extend(tools)
+            if model:
+                items[-1].update(model=model, effort=effort)
             if ts:
                 items[-1]["ts"] = ts
         else:
             clipped, truncated = clip_history_text(text) if text else ("", False)
-            items.append({"role": "assistant", "text": clipped, "tools": tools, "ts": ts, "truncated": truncated})
+            items.append({"role": "assistant", "text": clipped, "tools": tools, "ts": ts,
+                          "truncated": truncated, "model": model, "effort": effort})
 
 
 def read_claude_history(session_id: str, *, limit: int = 80, path: Path | None = None) -> list[dict]:
     """Read recent user/assistant turns from a Claude Code JSONL transcript incrementally."""
     transcript = path if path is not None else claude_transcript(session_id)
     return read_jsonl_history(transcript, _append_record, limit=limit)
+
+
+# Claude Code resolves these to the latest model of each family, so the list does not age.
+MODEL_ALIASES = ("fable", "opus", "sonnet", "haiku")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# Claude Code cannot list its models, so these are kept by hand; one that is
+# missing can be typed in. Each with the efforts it takes.
+MODEL_VERSIONS = {
+    **dict.fromkeys(("claude-fable-5-2", "claude-fable-5-1", "claude-fable-5",
+                     "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7"), EFFORTS),
+    "claude-opus-4-6": ("low", "medium", "high", "max"),
+    **dict.fromkeys(("claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5"), EFFORTS),
+    "claude-sonnet-4-6": ("low", "medium", "high", "max"),
+    "claude-haiku-5-5": EFFORTS,
+    "claude-haiku-4-5": (),
+}
+
+
+def version_label(model: str) -> str:
+    """claude-opus-5-5 is Opus 5.5."""
+    family, _, version = model.removeprefix("claude-").partition("-")
+    return f"{family.capitalize()} {version.replace('-', '.')}"
 
 
 class ClaudeAdapter(AgentAdapter):
@@ -156,12 +185,20 @@ class ClaudeAdapter(AgentAdapter):
         "compact": "CL",
     }
     exe_env = "ORRERY_CLAUDE"
-    supports_model = False
+    supports_model = True
+    model_placeholder = "モデルを探す・正式名を入力（claude-…）"
+    model_hint = "（最新）は、その系列に新しいモデルが出ると自動で切り替わります。"
+    efforts = EFFORTS
     supports_history = True
     image_paste_key = "\x1bv"
     intercept_ctrl_v = True
     cli_exe_names = frozenset({"claude.exe"})
     client_keywords = ("claude",)
+
+    def available_models(self) -> list[dict]:
+        return ([dict(id=name, label=f"{name.capitalize()}（最新）", efforts=list(EFFORTS)) for name in MODEL_ALIASES]
+                + [dict(id=name, label=version_label(name), efforts=list(efforts))
+                   for name, efforts in MODEL_VERSIONS.items()])
 
     def build_launch(self, exe: str, ctx: LaunchContext) -> Launch:
         mcp = ctx.folder / "mcp.json"
@@ -186,6 +223,10 @@ class ClaudeAdapter(AgentAdapter):
             if not (ctx.resume and valid_uuid(conversation)):
                 conversation = str(uuid.uuid4())
             argv += ["--session-id", conversation]
+        if ctx.model:
+            argv += ["--model", ctx.model]
+        if ctx.effort:
+            argv += ["--effort", ctx.effort]
         return Launch(argv=argv + list(ctx.extra_args or []), env=ctx.env, conversation=conversation)
 
     def transcript_path(self, conversation_id: str) -> Path | None:

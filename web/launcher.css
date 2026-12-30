@@ -1,0 +1,112 @@
+/* web/launcher.js, on both pages. */
+dialog.ol-dialog{--spring:cubic-bezier(.3,1.5,.5,1);width:min(760px,calc(100vw - 24px));max-width:none;max-height:none;margin:14vh auto auto;padding:0;
+  border:0;border-radius:0;background:none;overflow:visible;font-family:'IBM Plex Sans','IBM Plex Sans JP',system-ui,sans-serif;font-size:14px}
+.ol-dialog::backdrop{background:rgb(11 13 17 / .55);backdrop-filter:blur(2px) saturate(.8)}
+.ol-dialog[open] .ol-main,.ol-sheet:not([hidden]){animation:ol-in .28s var(--spring)}
+@keyframes ol-in{from{opacity:0;transform:translateY(-8px) scale(.97)}}
+.ol-form{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.ol-card{border:1px solid var(--hair);background:var(--elev);box-shadow:0 22px 56px rgb(0 0 0 / .5),inset 0 1px var(--hair)}
+.ol-main{position:relative;width:100%;border-radius:18px}
+.ol-dialog :is(button,input):focus-visible{outline:2px solid var(--amber);outline-offset:-2px}
+.ol-dialog button{cursor:pointer}
+.ol-dialog button:disabled{cursor:default}
+.ol-icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ol-brand{width:18px;height:18px;flex:none;object-fit:contain}
+.ol-initials{display:grid;place-items:center;font:600 11px var(--mono)}
+
+.ol-dialog input.ol-name{display:block;width:100%;height:78px;padding:14px 56px 6px 22px;border:0;border-radius:18px 18px 0 0;background:none;
+  color:var(--ink);font-family:var(--serif);font-size:21px}
+.ol-dialog input.ol-name:focus{outline:0}
+.ol-dialog input::placeholder{color:var(--ink-faint);opacity:1}
+.ol-dialog input:not(:placeholder-shown).ol-name:invalid{color:var(--bad)}
+.ol-round{display:inline-flex;align-items:center;justify-content:center;flex:none;width:30px;height:30px;padding:0;border:0;border-radius:50%;
+  background:none;color:var(--ink-dim)}
+.ol-round:hover:enabled{background:rgb(var(--theme-ink-rgb) / .08);color:var(--ink)}
+.ol-round:disabled{visibility:hidden}
+.ol-close{position:absolute;top:12px;right:12px}
+.ol-row{display:flex;align-items:center;gap:4px;padding:4px 12px 12px}
+.ol-chip{display:inline-flex;align-items:center;gap:7px;min-width:0;height:36px;padding:0 10px;border:0;border-radius:10px;background:none;
+  color:var(--ink-dim);white-space:nowrap}
+.ol-chip span:not(.ol-pips){overflow:hidden;text-overflow:ellipsis}
+.ol-chip:hover{background:rgb(var(--theme-ink-rgb) / .05);color:var(--ink)}
+.ol-chip-model{flex:none;max-width:290px;color:var(--ink)}
+.ol-chip-folder{flex:0 1 auto}
+.ol-chip-folder span{font-family:var(--mono);font-size:12.5px}
+.ol-chip[aria-expanded=true],.ol-chip[aria-pressed=true],.ol-chip.missing{color:var(--amber)}
+.ol-chip[aria-pressed=true]{background:rgb(var(--theme-accent-rgb) / .1)}
+.ol-submit{flex:none;height:38px;margin-left:auto;padding:0 20px;border:0;border-radius:12px;background:var(--amber);color:#1a1408;font-weight:600;
+  letter-spacing:.06em;transition:transform .3s var(--spring),background-color .2s,color .2s}
+.ol-submit:hover:enabled{filter:brightness(1.07)}
+.ol-submit:active:enabled{transform:scale(.95)}
+.ol-submit:disabled{background:var(--panel-2);color:var(--ink-faint)}
+.ol-error{margin:0 22px 14px;color:var(--bad);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+
+/* Effort as five bars; on the roster too. */
+.ol-pips{display:inline-flex;align-items:flex-end;gap:2px;flex:none;height:11px}
+.ol-pips i{width:3px;border-radius:1px;background:var(--ink-faint);opacity:.6}
+.ol-pips i:nth-child(1){height:4px}
+.ol-pips i:nth-child(2){height:6px}
+.ol-pips i:nth-child(3){height:8px}
+.ol-pips i:nth-child(4){height:10px}
+.ol-pips i:nth-child(5){height:11px}
+.ol-pips i.on{background:var(--amber);opacity:1}
+
+.ol-sheet{width:min(400px,100%);padding:10px;border-radius:16px}
+.ol-tabs{display:flex;gap:2px;padding:3px;border-radius:11px;background:var(--panel)}
+.ol-tabs button{display:flex;align-items:center;justify-content:center;gap:7px;flex:1 1 0;min-width:0;height:34px;padding:0 6px;border:0;border-radius:8px;
+  background:none;color:var(--ink-dim);font-size:12px;transition:background-color .2s,color .2s}
+.ol-tabs button span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ol-tabs .ol-brand{opacity:.6;transition:transform .35s var(--spring),opacity .2s}
+.ol-tabs [aria-pressed=true]{background:var(--elev);color:var(--ink);box-shadow:0 1px 3px rgb(0 0 0 / .4)}
+.ol-tabs [aria-pressed=true] .ol-brand{opacity:1;transform:scale(1.12)}
+.ol-tabs button:disabled{opacity:.4}
+.ol-search{display:flex;align-items:center;gap:8px;flex:1;min-width:0;height:38px;margin:0;padding:0 10px;border-radius:10px;background:var(--panel);color:var(--ink-dim)}
+.ol-tabs+.ol-search{margin-top:8px}
+.ol-search:focus-within{box-shadow:inset 0 0 0 1px rgb(var(--theme-accent-rgb) / .6)}
+.ol-dialog .ol-search input{flex:1;width:100%;min-width:0;padding:0;border:0;outline:0;border-radius:0;background:none;color:var(--ink);font-size:13px}
+.ol-list{max-height:min(32vh,266px);margin-top:6px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--hair) transparent}
+.ol-dialog .ol-item{position:relative;display:flex;flex-direction:row;align-items:center;gap:10px;width:100%;min-height:36px;margin:0;padding:5px 12px;border:0;border-radius:9px;
+  background:none;color:var(--ink-dim);font-size:13px;text-align:left;cursor:pointer}
+.ol-dialog .ol-item:is(:hover,:has(input:checked),[aria-pressed=true]){color:var(--ink)}
+.ol-dialog .ol-item:hover{background:var(--panel)}
+.ol-item input{position:absolute;width:1px;height:1px;margin:0;opacity:0}
+.ol-item:has(input:focus-visible){outline:2px solid var(--amber);outline-offset:-2px}
+.ol-item-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.ol-item-note{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-faint);font-size:11px}
+.ol-item:is(:has(input:checked),[aria-pressed=true])::after{content:"";flex:none;width:6px;height:6px;margin-left:auto;border-radius:50%;background:var(--amber)}
+.ol-folders .ol-item-name{flex:none;max-width:60%}
+.ol-folders .ol-item-note{font-family:var(--mono)}
+.ol-hint{margin:4px 12px 0;color:var(--ink-faint);font-size:11px;line-height:1.5}
+.ol-path{display:flex;gap:6px}
+.ol-plain{flex:none;padding:0 12px;border:0;border-radius:10px;background:var(--panel);color:var(--ink)}
+.ol-plain:disabled{opacity:.5}
+
+.ol-effort{display:flex;align-items:center;gap:12px;margin-top:8px;padding:8px 2px 0 12px;border-top:1px solid var(--hair)}
+.ol-label{color:var(--ink-dim);font-size:12px;white-space:nowrap}
+.ol-word{flex:none;min-width:52px;color:var(--ink);font-size:12px}
+.ol-slider{position:relative;flex:1;height:30px;margin:0 10px}
+.ol-slider::before,.ol-slider::after{content:"";position:absolute;top:14px;left:0;height:2px;border-radius:2px}
+.ol-slider::before{width:100%;background:var(--panel)}
+.ol-slider::after{width:calc(var(--at) * 100%);background:var(--amber);transition:width .3s var(--spring)}
+.ol-slider.unset::after{width:0}
+.ol-stops i,.ol-thumb{position:absolute;z-index:1;top:15px;left:calc(var(--at) * 100%);border-radius:50%;transform:translate(-50%,-50%)}
+.ol-stops i{width:6px;height:6px;background:var(--ink-faint)}
+.ol-stops i.on{background:var(--amber)}
+.ol-thumb{width:18px;height:18px;background:var(--ink);box-shadow:0 2px 8px var(--bg);transition:left .3s var(--spring)}
+.ol-slider.unset .ol-thumb{border:2px solid var(--ink-dim);background:var(--elev)}
+.ol-slider:has(:focus-visible) .ol-thumb{outline:2px solid var(--amber);outline-offset:2px}
+.ol-dialog input.ol-range{position:absolute;z-index:2;inset:0 -9px;width:calc(100% + 18px);height:30px;margin:0;padding:0;opacity:0;cursor:pointer}
+.ol-range::-webkit-slider-thumb{width:18px;height:18px}
+
+@media (max-width:620px){
+  dialog.ol-dialog{margin-top:max(12px,env(safe-area-inset-top))}
+  .ol-row{flex-wrap:wrap}
+  .ol-chip-model{max-width:100%}
+  .ol-chip-folder{max-width:60vw}
+  .ol-sheet{width:100%;margin-left:0!important}  /* openSheet() set it for a wider window. */
+  .ol-dialog :is(.ol-search input,.ol-path input){font-size:16px}  /* Below that iOS zooms in. */
+  .ol-list{max-height:34dvh}
+}
+@media (prefers-reduced-motion:reduce){
+  .ol-dialog *,.ol-dialog *::before,.ol-dialog *::after{animation:none!important;transition:none!important}
+}
