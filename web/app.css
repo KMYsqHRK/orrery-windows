@@ -102,7 +102,7 @@ body.resizing{cursor:col-resize;user-select:none}
 .card.remote{grid-template-columns:32px 1fr;padding:8px 12px;border-style:dashed;cursor:pointer}
 .card.remote .face{grid-row:span 2;width:32px;height:32px}
 .card.remote .cname-row{padding-right:0}  /* No badges here: leave the room to the address. */
-.card.remote .cname{font-size:16px}
+.card.remote .cname{font-size:16px;white-space:normal;overflow-wrap:anywhere}  /* An address is of no use cut off. */
 .card.remote .line{grid-column:2}
 .card.remote.offline .face{opacity:.45}
 .card .copy-btn{opacity:.45}

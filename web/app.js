@@ -287,13 +287,17 @@ function renderRoster() {
   renderRemote(list, query);
 }
 
-// Below this PC's agents, in the same scrolling list.
+// Below this PC's agents, in the same scrolling list, under the name of each PC.
 function renderRemote(list, query) {
   const shown = remoteAgents().filter((agent) => !query
     || `${agent.name} ${programLabel(agent.program) || ''}`.toLowerCase().includes(query));
-  if (!shown.length) return;
-  list.append(el('li', {className: 'cards-sep', textContent: '別の PC'}));
+  shown.sort((a, b) => a.peer.localeCompare(b.peer));  // Stable: by name within a PC.
+  let peer = null;
   for (const agent of shown) {
+    if (agent.peer !== peer) {
+      peer = agent.peer;
+      list.append(el('li', {className: 'cards-sep', textContent: peer, title: `ペアの PC: ${peer}`}));
+    }
     const card = el('li', {
       className: `card remote${agent.connected ? '' : ' offline'}`,
       title: `${agent.name} とのメールを表示`,
