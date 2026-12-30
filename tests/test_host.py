@@ -352,6 +352,46 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         agent.conversation = "two"
         self.assertEqual(await shown(), ("opus", None))
 
+    async def test_the_last_answer_before_a_stop_still_tells_its_model(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from host.server import MANAGER
+
+        manager = self.app[MANAGER]
+        manager.create("alice", "claude", self.tmp.name)
+        session = manager.sessions["alice"] = SimpleNamespace(status="running", stop=lambda: None)
+        with mock.patch("host.adapters.CLAUDE.model_used", side_effect=[None, "claude-x"]) as used:
+            manager.track_models()
+            session.status = "exited"  # It answered and stopped since that scan.
+            manager.track_models()
+            manager.track_models()
+        self.assertEqual(used.call_count, 2)
+        self.assertEqual(manager.models_used["alice"][2], "claude-x")
+        manager.sessions.pop("alice")
+
+    async def test_a_new_agent_does_not_take_over_its_namesakes_model(self):
+        from unittest import mock
+
+        from host.server import MANAGER
+
+        manager = self.app[MANAGER]
+        manager.create("alice", "claude", self.tmp.name)
+
+        def replaced_meanwhile(conversation):
+            manager.remove("alice")
+            manager.create("alice", "claude", self.tmp.name)
+            return "claude-old"
+
+        with mock.patch("host.adapters.CLAUDE.model_used", side_effect=replaced_meanwhile):
+            manager.track_models()
+        self.assertIsNone(manager._model_used("alice", manager.agents["alice"]))
+        with mock.patch("host.adapters.CLAUDE.model_used", return_value="claude-new"):
+            manager.track_models()
+        self.assertEqual(manager._model_used("alice", manager.agents["alice"]), "claude-new")
+        manager.remove("alice")
+        self.assertNotIn("alice", manager.models_used)
+
     async def test_blank_name_gets_an_unused_scientist(self):
         from host import portraits
         from host.server import MANAGER

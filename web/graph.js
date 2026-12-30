@@ -86,7 +86,7 @@ window.OrreryGraph = (function () {
             name: a.name, group: '', portrait: a.portrait, provider: provider(a.program),
             work: activity === 'busy' || activity === 'starting', ask: activity === 'attention',
             off: a.status !== 'running', note: (a.cwd || '').split(/[\\/]/).filter(Boolean).pop() || '',
-            model: (a.model_used || a.model || '').split('/').pop(),
+            model: (a.model_used || a.model || '').split('/').pop() || a.model_used || a.model || '',
           });
         }
         for (const a of state.remote_agents || []) {

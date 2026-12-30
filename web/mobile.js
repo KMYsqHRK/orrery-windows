@@ -100,7 +100,7 @@ function current() { return state.agents.find((a) => same(a.name, selected)) || 
 function stateOf(agent) { return agent.status === 'running' ? agent.activity : agent.status; }
 /** The model an agent answers with, else the one it was created with. */
 function modelOf(agent) { return agent.model_used || agent.model || ''; }
-function shortModel(agent) { return modelOf(agent).split('/').pop(); }
+function shortModel(agent) { return modelOf(agent).split('/').pop() || modelOf(agent); }
 function folderName(path) { return (path || '').split(/[\\/]/).filter(Boolean).pop() || path; }
 function adapterList() { return Array.isArray(state.adapters) ? state.adapters : []; }
 function adapterOf(program) { return adapterList().find((a) => a.id === program) || null; }

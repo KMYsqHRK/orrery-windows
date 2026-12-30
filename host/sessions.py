@@ -351,7 +351,10 @@ class Manager:
                  host_url: str | None = None, host_token: str | None = None, builder=None):
         self.queued: dict[str, int] = {}  # Pending notices per agent, set by the dispatcher.
         self.waiting: dict[str, str] = {}  # Why those notices wait.
-        self.models_used: dict[str, tuple[str | None, str | None]] = {}  # (conversation, model) per agent.
+        # Per agent: whose it is, its conversation, the model, and whether that was read
+        # after it stopped. A scan runs beside remove() and create(), so it may still
+        # write for an agent that is gone: the Agent itself tells it from a namesake.
+        self.models_used: dict[str, tuple[Agent, str | None, str | None, bool]] = {}
         self.paused: set[str] = set()  # Agents whose wake budget ran out.
         self.loop, self.hub_db, self.host_url = loop, hub_db, host_url
         self.host_token = host_token
@@ -460,6 +463,7 @@ class Manager:
         _clear_agent_pid(agent.name)
         self.sessions.pop(agent.name.lower(), None)
         del self.agents[agent.name.lower()]
+        self.models_used.pop(agent.name.lower(), None)
         self.save()
 
     # Terminals ----------------------------------------------------------
@@ -511,11 +515,13 @@ class Manager:
         """
         for key, agent in list(self.agents.items()):
             conversation, session = agent.conversation, self.sessions.get(key)
+            stopped = session is None or session.status != "running"  # Before reading, not after.
             known = self.models_used.get(key)
-            if known and known[0] == conversation and (session is None or session.status != "running"):
-                continue  # Stopped: its transcript does not grow.
+            if stopped and known and known[0] is agent and known[1] == conversation and known[3]:
+                continue  # Its transcript does not grow any more.
             adapter = adapters.find_adapter(agent.program)
-            self.models_used[key] = (conversation, adapter.model_used(conversation) if adapter else None)
+            model = adapter.model_used(conversation) if adapter else None
+            self.models_used[key] = (agent, conversation, model, stopped)
 
     def track_agy(self) -> None:
         """Give each running Antigravity agent the conversation it just began."""
@@ -531,8 +537,8 @@ class Manager:
             session.stop()
 
     def _model_used(self, key: str, agent: Agent) -> str | None:
-        conversation, model = self.models_used.get(key, (None, None))
-        return model if conversation == agent.conversation else None
+        known = self.models_used.get(key)
+        return known[2] if known and known[0] is agent and known[1] == agent.conversation else None
 
     def snapshot(self) -> list[dict]:
         unread = {a["name"].lower(): a["unread"] for a in self.hub.agents()}

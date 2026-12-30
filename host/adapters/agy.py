@@ -218,14 +218,17 @@ class AgyAdapter(AgentAdapter):
         return list(self._models)
 
     def refresh_models(self, *, runner=None) -> bool:
-        """Ask ``agy models``, which goes online: seconds, at times half a minute."""
+        """Ask ``agy models``, which goes online: 5 to 21 seconds when measured.
+
+        A host that is stopped meanwhile waits for it, hence the short timeout.
+        """
         exe = self.find_executable()
         if exe is None:
             return False
         run = runner or subprocess.run
         try:
             done = run([exe, "models"], capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=90, creationflags=NO_WINDOW)
+                       errors="replace", timeout=45, creationflags=NO_WINDOW)
         except (OSError, subprocess.SubprocessError):
             return False
         found = model_ids(done.stdout) if done.returncode == 0 else []

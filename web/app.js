@@ -115,7 +115,7 @@ function same(a, b) { return a != null && b != null && a.toLowerCase() === b.toL
 function current() { return state.agents.find((a) => same(a.name, selected)) || null; }
 /** The model an agent answers with, else the one it was created with. */
 function modelOf(agent) { return agent.model_used || agent.model || ''; }
-function shortModel(agent) { return modelOf(agent).split('/').pop(); }
+function shortModel(agent) { return modelOf(agent).split('/').pop() || modelOf(agent); }
 function agentNamed(name) { return state.agents.find((a) => same(a.name, name)) || null; }
 // Agents on paired PCs, named bob@pc2. There is nothing to run or select here, only mail.
 function remoteAgents() { return Array.isArray(state.remote_agents) ? state.remote_agents : []; }
