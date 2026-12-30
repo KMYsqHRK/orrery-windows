@@ -162,6 +162,18 @@ window.OrreryGraph = (function () {
 
     // Elements ..............................................................
 
+    /** The id of the gradient in this colour: a computer's place in the list may change, its fill must not. */
+    function glow(color) {
+      const name = `${id}-${color.replaceAll(' ', '-')}`;
+      if (!defs.querySelector(`#${name}`)) {
+        const fill = svg('radialGradient', {id: name}, svg('stop', {offset: 0, 'stop-opacity': .3}),
+          svg('stop', {offset: .45, 'stop-opacity': .13}), svg('stop', {offset: 1, 'stop-opacity': 0}));
+        for (const stop of fill.children) stop.style.stopColor = `rgb(${color})`;
+        defs.append(fill);
+      }
+      return name;
+    }
+
     function build(agent, name) {
       const r = size.r, group = model.groups.get(agent.group);
       const next = random(name);
@@ -194,7 +206,7 @@ window.OrreryGraph = (function () {
       const signature = JSON.stringify([agent, group, model.selected === node.name]);
       if (signature === node.signature) return;
       node.signature = signature;
-      node.blob.setAttribute('fill', `url(#${id}-${[...model.groups.keys()].indexOf(group.id)})`);
+      node.blob.setAttribute('fill', `url(#${glow(group.color)})`);
       node.specks.style.stroke = `rgb(${group.color})`;
       for (const el of [node.blob, node.specks]) el.classList.toggle('off', !group.online);
       node.el.setAttribute('class', `og-node${agent.off ? ' off' : ''}${agent.work ? ' work' : ''}${agent.ask ? ' ask' : ''}`);
@@ -448,15 +460,6 @@ window.OrreryGraph = (function () {
       if (!running) return;
       const before = `${[...clouds.keys()]}|${[...nodes.keys()]}`;
       place();
-      [...model.groups.values()].forEach((group, i) => {
-        let fill = defs.querySelector(`#${id}-${i}`);
-        if (!fill) {
-          fill = svg('radialGradient', {id: `${id}-${i}`}, svg('stop', {offset: 0, 'stop-opacity': .3}),
-            svg('stop', {offset: .45, 'stop-opacity': .13}), svg('stop', {offset: 1, 'stop-opacity': 0}));
-          defs.append(fill);
-        }
-        for (const stop of fill.children) stop.style.stopColor = `rgb(${group.color})`;
-      });
       for (const [name, node] of nodes) {
         if (model.agents.has(name) && model.agents.get(name).group === node.group) continue;
         for (const el of [node.el, node.blob, node.specks]) el.remove();
@@ -469,13 +472,20 @@ window.OrreryGraph = (function () {
       if (before !== `${[...clouds.keys()]}|${[...nodes.keys()]}`) warm(1);
     }
 
-    function resize() {
+    /** Take the size on the page: null if it is the same, else whether it turned on its side. */
+    function measure() {
       const box = root.getBoundingClientRect();
-      if (!box.width || !box.height || (box.width === width && box.height === height)) return;
+      if (!box.width || !box.height || (box.width === width && box.height === height)) return null;
       const turned = (width >= height) !== (box.width >= box.height);
       width = box.width; height = box.height;
       root.setAttribute('viewBox', `0 0 ${width} ${height}`);
-      if (!running) return;
+      return turned;
+    }
+
+    function resize() {
+      if (!running) return;  // start() measures.
+      const turned = measure();
+      if (turned === null) return;
       place();
       if (nodes.size) warm(turned ? 1 : .1);
     }
@@ -497,38 +507,51 @@ window.OrreryGraph = (function () {
       if (still.matches) draw(0);
     }
 
+    /** Between the first two fingers. */
+    function span() {
+      const [a, b] = [...pointers.values()];
+      return {far: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2};
+    }
+
+    /** End a press; an agent that was being moved settles where it is. */
+    function release() {
+      const done = press;
+      press = null;
+      if (done && done.node && done.dragging) warm(.6);
+      return done;
+    }
+
     root.addEventListener('pointerdown', (event) => {
       if (event.button) return;
-      const el = event.target.closest('.og-node');
-      pointers.set(event.pointerId, local(event));
-      root.setPointerCapture(event.pointerId);
-      if (pointers.size === 2 && zoom) {
-        press = null;
-        const [a, b] = [...pointers.values()];
-        pinch = {far: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2};
-      } else if (pointers.size === 1) {
-        press = {node: el ? nodes.get(key(el.dataset.agent)) : null, from: local(event), at: local(event), dragging: false};
+      const el = event.target.closest('.og-node'), point = local(event);
+      pointers.set(event.pointerId, point);
+      try { root.setPointerCapture(event.pointerId); } catch (_) {}
+      if (pointers.size === 1) {
+        press = {id: event.pointerId, node: el ? nodes.get(key(el.dataset.agent)) : null, from: point, at: point, dragging: false};
+        return;
       }
+      release();  // A second finger never picks or moves an agent.
+      if (zoom) pinch = span();
     });
     root.addEventListener('pointermove', (event) => {
       if (!pointers.has(event.pointerId)) return;
       const point = local(event);
       pointers.set(event.pointerId, point);
-      if (pinch && pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        const next = {far: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2};
+      if (pinch) {
+        const next = span();
         camera.x += next.x - pinch.x; camera.y += next.y - pinch.y;
         zoomAt(next, next.far / pinch.far);
         pinch = next;
         return;
       }
-      if (!press) return;
+      if (!press || press.id !== event.pointerId) return;
       if (!press.dragging && Math.hypot(point.x - press.from.x, point.y - press.from.y) < 6) return;
       press.dragging = true;
       if (press.node) {
         press.node.x = (point.x - camera.x) / camera.k;
         press.node.y = (point.y - camera.y) / camera.k;
-        warm(.35);
+        if (still.matches) draw(0);  // The others make room when it is let go.
+        else warm(.35);
       } else if (zoom) {
         camera.x += point.x - press.at.x; camera.y += point.y - press.at.y;
         moved = true;
@@ -538,11 +561,17 @@ window.OrreryGraph = (function () {
     });
     const lift = (event) => {
       if (!pointers.delete(event.pointerId)) return;
-      const done = press;
-      press = pinch = null;
-      if (!done || !done.node) return;
-      if (done.dragging) warm(.6);
-      else if (event.type === 'pointerup') onPick(model.agents.get(done.node.name));
+      if (pinch) {  // Go on with the fingers that are left.
+        pinch = pointers.size > 1 ? span() : null;
+        if (!pinch) {
+          const [[pointerId, point]] = pointers;
+          press = {id: pointerId, node: null, from: point, at: point, dragging: true};
+        }
+        return;
+      }
+      if (!press || press.id !== event.pointerId) return;
+      const done = release();
+      if (done.node && !done.dragging && event.type === 'pointerup') onPick(model.agents.get(done.node.name));
     };
     root.addEventListener('pointerup', lift);
     root.addEventListener('pointercancel', lift);
@@ -557,8 +586,13 @@ window.OrreryGraph = (function () {
       start() {
         if (running) return;
         running = true;
-        resize();
-        changed();
+        const turned = measure();
+        changed();  // First, so that no one is left from a computer that went away meanwhile.
+        if (turned !== null && nodes.size) warm(turned ? 1 : .1);
+        if (still.matches) {  // Nothing else would draw the mail that came meanwhile.
+          if (!moved) fit(1);
+          draw(0);
+        }
         frame = requestAnimationFrame(tick);
       },
       stop() {

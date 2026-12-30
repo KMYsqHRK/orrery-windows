@@ -638,6 +638,7 @@ promptEl.addEventListener('keydown', (event) => {
 function activeScroller() {
   if (activeTab === 'agents') return $('m-agents');
   if (activeTab === 'mail') return $('m-mail-list');
+  if (activeTab === 'planet') return null;
   return chatView === 'screen' ? $('m-screen') : $('m-history');
 }
 
