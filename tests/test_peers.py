@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
+import json
 import os
 import socket
 import sqlite3
@@ -21,7 +23,7 @@ from unittest import mock
 
 WINDOWS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WINDOWS))
-from hub import db as hub_db  # noqa: E402
+from hub import cli, db as hub_db  # noqa: E402
 from hub.db import Hub, HubError, POSTMASTER  # noqa: E402
 
 try:
@@ -678,6 +680,74 @@ class PairingTest(unittest.TestCase):
         finally:
             one.hub.close()
             two.hub.close()
+
+
+    def paired(self) -> Path:
+        """pc1, joined with pc2; returns pc1's peers.json."""
+        for pc in ("pc1", "pc2"):
+            self.cli(pc, "pair", "--label", pc, "--ip", "127.0.0.1", "--port", str(free_port()))
+        self.join_again()
+        return self.root / "pc1" / "peers.json"
+
+    def join_again(self, *pair) -> str:
+        """pc1 joins pc2's code by --fingerprint, as a script would."""
+        out = self.cli("pc2", "pair", *pair)
+        mark = next(line.split()[-1] for line in out.splitlines() if line.startswith("Fingerprint"))
+        return self.cli("pc1", "join", out.strip().splitlines()[-1], "--fingerprint", mark)
+
+    def at_keyboard(self, answer: str, *args) -> tuple[int, str]:
+        """Run a peer command on pc1 with a person answering its question."""
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", write_through=True)
+        env = dict(ORRERY_WIN_STATE=str(self.root / "pc1"))
+        with (mock.patch.dict(os.environ, env), mock.patch.object(sys, "stdout", out),
+              mock.patch.object(sys, "stderr", out), mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: True)),
+              mock.patch("builtins.input", return_value=answer)):
+            code = cli.main(["--db", str(self.root / "pc1" / "hub.db"), "peer", *args])
+        return code, out.buffer.getvalue().decode("utf-8")
+
+    def test_access_needs_a_person(self):
+        path = self.paired()
+        access = lambda: json.loads(path.read_text(encoding="utf-8"))["peers"]["pc2"]["access"]
+        self.assertEqual(access(), "mail")
+        self.assertIn("mail only", self.cli("pc1", "status", code=1))
+        self.assertIn("not confirmed", self.cli("pc1", "access", "pc2", "full", code=1))  # Nobody there.
+        self.assertEqual(self.at_keyboard("n", "access", "pc2", "full")[0], 1)
+        self.assertEqual(access(), "mail")
+        code, said = self.at_keyboard("y", "access", "PC2", "full")
+        self.assertEqual((code, access()), (0, "full"))
+        self.assertIn("run commands on this PC", said)
+        self.assertIn("full access here", self.cli("pc1", "status", code=1))
+        self.cli("pc1", "access", "pc2", "mail")  # Taking it back asks nothing.
+        self.assertEqual(access(), "mail")
+        self.cli("pc1", "access", "pc3", "mail", code=1)
+        self.cli("pc1", "access", "pc2", "all", code=2)
+
+    def test_unclear_access_is_mail_only(self):
+        path = self.paired()
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for value in (None, "FULL", True, ["full"], "everything"):
+            data["peers"]["pc2"]["access"] = value
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.subTest(value=value):
+                self.assertEqual(peers.load(path).peers["pc2"].access, "mail")
+        del data["peers"]["pc2"]["access"]  # Written by an older version.
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(peers.load(path).peers["pc2"].access, "mail")
+
+    def test_joining_again_keeps_the_access(self):
+        path = self.paired()
+        access = lambda: {label: peer.access for label, peer in peers.load(path).peers.items()}
+        self.at_keyboard("y", "access", "pc2", "full")
+        self.assertIn("keeps full access", self.join_again())
+        self.join_again("--label", "laptop")  # The same certificate under a new name.
+        self.assertEqual(access(), {"laptop": "full"})
+        code = self.cli("pc2", "pair", "--renew").strip().splitlines()[-1]
+        status, said = self.at_keyboard("y", "join", code)
+        self.assertIn("keeps full access", said)
+        self.assertEqual((status, access()), (0, {"laptop": "full"}))
+        # A new certificate nobody looked at does not inherit it.
+        self.assertNotIn("keeps full access", self.join_again("--renew"))
+        self.assertEqual(access(), {"laptop": "mail"})
 
 
 @unittest.skipUnless(sys.platform == "win32" and peers is not None, "needs Windows, aiohttp and cryptography")
