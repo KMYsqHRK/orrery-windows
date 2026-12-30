@@ -7,6 +7,14 @@
     python hub/cli.py board [TOPIC]
     python hub/cli.py post --as me TOPIC "text"
 
+Pair with ORRERY on another PC, so that agents can write to ``name@pc2``
+(run pair on both, then join each one's code on the other):
+
+    python hub/cli.py peer pair [--label pc1] [--ip 192.168.1.20]
+    python hub/cli.py peer join
+    python hub/cli.py peer status
+    python hub/cli.py peer remove pc2
+
 ``--as`` registers that name if it is new, so a person can take part too.
 """
 from __future__ import annotations
@@ -16,8 +24,113 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from host.peers import PeerError  # noqa: E402
 from hub.db import Hub, HubError, IMPORTANCE  # noqa: E402
 from hub.mcp_server import format_messages  # noqa: E402
+
+
+def tailscale_ip() -> str | None:
+    from host.server import tailscale_info
+    try:
+        return tailscale_info()[1]
+    except RuntimeError:
+        return None
+
+
+def confirm(question: str) -> bool:
+    if not sys.stdin.isatty():
+        return False
+    try:
+        return input(question).strip().lower() in ("y", "yes")
+    except EOFError:  # NUL, for one, calls itself a terminal on Windows.
+        return False
+
+
+def ask_code() -> str:
+    try:
+        return input("Pairing code of the other PC: ")
+    except EOFError:
+        raise PeerError("no pairing code was given") from None
+
+
+def peer_command(args, hub: Hub) -> int:
+    from host import peers
+
+    if args.action == "pair":
+        old = peers.load()
+        config, new = peers.pair(args.label, args.ip, args.port, renew=args.renew, tailscale=tailscale_ip)
+        print(f"This PC:      {config.label} ({config.ip}:{config.port})")
+        print(f"Fingerprint:  {peers.short(config.sha256)}")
+        print(f"Valid until:  {config.expires[:10]}")
+        if new and config.peers:
+            print(f"The certificate is new: join this code again on {', '.join(config.peers)}.")
+        elif config.peers and (old.label, old.ip, old.port) != (config.label, config.ip, config.port):
+            print(f"This PC's name or address changed: join this code again on {', '.join(config.peers)}.")
+        print("\nOn the other PC, run 'python hub\\cli.py peer join' and paste this line "
+              "(it holds no secret):\n")
+        print(peers.encode(config))
+        return 0
+    if args.action == "join":
+        label, peer = peers.decode(args.code or ask_code())
+        config = peers.check_join(label, peer)  # Before a person compares fingerprints for nothing.
+        if label in config.peers and config.peers[label].sha256 != peer.sha256:
+            print(f"This replaces the certificate {label} had until now.")
+        print(f"Other PC:     {label} ({peer.ip}:{peer.port})")
+        print(f"Fingerprint:  {peers.short(peer.sha256)}")
+        print("Its agents can then send mail that yours act on: pair only with PCs you trust.")
+        if args.fingerprint is not None:
+            if args.fingerprint.strip().lower() != peers.short(peer.sha256):
+                raise HubError("the fingerprint is not the same; nothing was changed")
+        elif not confirm("Is this the fingerprint the other PC shows? [y/N] "):
+            raise HubError("not confirmed; nothing was changed")
+        for old in peers.join(label, peer):
+            hub.forget_peer(old)
+        print(f"Paired with {label}. A running host takes this up by itself. If {label} cannot connect,"
+              f" let Windows Firewall accept TCP port {peers.load().port} on this PC.")
+        return 0
+    if args.action == "remove":
+        label = args.label.lower()
+        peers.remove(label)
+        hub.forget_peer(label)
+        print(f"{label} can no longer connect to this PC. Remove this PC over there too.")
+        return 0
+    return peer_status(peers, hub)
+
+
+def peer_status(peers, hub: Hub) -> int:
+    import asyncio
+    import ssl
+    from host.peer_link import Busy, Client, Refused, Unreachable
+
+    config = peers.load()
+    if config is None:
+        print("This PC is not set up for pairing yet: run 'peer pair'.")
+        return 0
+    print(f"This PC: {config.label} ({config.ip}:{config.port}), certificate valid until {config.expires[:10]}")
+
+    try:
+        clients = [Client(peer) for peer in config.peers.values()]
+    except (ssl.SSLError, OSError) as exc:
+        raise PeerError(f"the certificates cannot be used ({exc}): run 'peer pair --renew' here, "
+                        "then join the new code on the other PCs") from exc
+
+    async def ask(client) -> str:
+        try:
+            return f"OK, {len(await client.agents())} agent(s) there"
+        except (Unreachable, Busy, Refused) as exc:
+            return f"NOT CONNECTED, {exc}"
+
+    async def ask_all() -> list[str]:
+        return await asyncio.gather(*(ask(client) for client in clients))
+
+    answers, waiting = asyncio.run(ask_all()), hub.outbox_summary()
+    for (label, peer), answer in zip(config.peers.items(), answers):
+        pending = waiting.get(label, {}).get("pending", 0)
+        print(f"{label} ({peer.ip}:{peer.port}): {answer}; {pending} message(s) waiting; "
+              f"certificate valid until {peer.expires[:10]}")
+    if not config.peers:
+        print("No other PC is paired: run 'peer join' with its code.")
+    return 0 if all(answer.startswith("OK") for answer in answers) else 1
 
 
 def main(argv=None) -> int:
@@ -44,6 +157,19 @@ def main(argv=None) -> int:
     post.add_argument("--as", dest="me", required=True)
     post.add_argument("topic")
     post.add_argument("text", help="'-' reads stdin")
+    peer = sub.add_parser("peer", help="pair with ORRERY on another PC")
+    action = peer.add_subparsers(dest="action", required=True)
+    pair = action.add_parser("pair", help="set this PC up and print its code")
+    pair.add_argument("--label", help="this PC's name in addresses (default: the computer name)")
+    pair.add_argument("--ip", help="this PC's address for the other one (default: its Tailscale IPv4)")
+    pair.add_argument("--port", type=int, help="default 8792")
+    pair.add_argument("--renew", action="store_true", help="make a new certificate now")
+    join = action.add_parser("join", help="accept another PC's code")
+    join.add_argument("code", nargs="?", help="asked for when left out")
+    join.add_argument("--fingerprint", help="the fingerprint the other PC shows, instead of being asked")
+    action.add_parser("status", help="check the connection to every paired PC")
+    remove = action.add_parser("remove", help="stop accepting a PC")
+    remove.add_argument("label")
     args = parser.parse_args(argv)
 
     for stream in (sys.stdout, sys.stderr):
@@ -52,6 +178,8 @@ def main(argv=None) -> int:
     try:
         if getattr(args, "me", None):
             hub.register(args.me, program="human")
+        if args.command == "peer":
+            return peer_command(args, hub)
         if args.command == "agents":
             for a in hub.agents():
                 print(f"{a['name']:<24} {a['program'] or '?':<8} unread {a['unread']:<3} "
@@ -61,6 +189,8 @@ def main(argv=None) -> int:
             r = hub.send(args.me, [n.strip() for n in args.to.split(",") if n.strip()],
                          args.subject, body, importance=args.importance, reply_to=args.reply_to)
             print(f"sent {r['id']} (thread {r['thread_id']}) to {', '.join(r['to'])}")
+            if r["queued"]:
+                print(f"waiting for the host to deliver it to {', '.join(r['queued'])}")
         elif args.command == "inbox":
             messages = hub.inbox(args.me, unread_only=not args.all, mark_read=not args.peek)
             print(format_messages(messages) if messages else "(no mail)")
@@ -77,7 +207,7 @@ def main(argv=None) -> int:
             text = sys.stdin.read() if args.text == "-" else args.text
             r = hub.board_write(args.me, args.topic, text)
             print(f"posted {r['id']} to {r['topic']}")
-    except HubError as exc:
+    except (HubError, PeerError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:

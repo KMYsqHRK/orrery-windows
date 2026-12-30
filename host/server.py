@@ -10,6 +10,9 @@ type into an agent's terminal, so every request must carry this host as its
 Host header (no DNS rebinding), any Origin must be this host's own page,
 and state-changing requests must carry the custom ``X-Orrery`` header,
 which a cross-site form or simple request cannot send.
+
+Mail from paired PCs does not come in here: it has a listener of its own
+(host/peer_link.py), opened only once a PC is paired.
 """
 from __future__ import annotations
 
@@ -41,6 +44,7 @@ sys.path.insert(0, str(WINDOWS))
 from hub.db import HubError  # noqa: E402
 from host import __version__, adapters, folders, portraits, programs  # noqa: E402
 from host.dispatcher import Dispatcher  # noqa: E402
+from host.peer_link import PeerLink  # noqa: E402
 from host.sessions import Manager  # noqa: E402
 
 WEB = WINDOWS / "web"
@@ -311,6 +315,9 @@ async def state(request):
     return web.json_response(dict(
         version=__version__,
         agents=agents,
+        # Apart from ``agents``: they have no terminal here, and nothing here can start or stop them.
+        remote_agents=[dict(a, portrait=portraits.portrait_stem(a["name"].partition("@")[0]))
+                       for a in app[SETTINGS]["link"].remote_agents()],
         agy_hub=app[SETTINGS].get("agy_hub"),
         adapters=adapter_meta,
         programs={m["id"]: m["available"] for m in adapter_meta},
@@ -551,11 +558,16 @@ async def telemetry_mail_recent(request):
 
 async def telemetry_portrait(request):
     name = request.query.get("name", "")
-    try:
-        agent = request.app[MANAGER].get(name)
-    except KeyError:
-        return error("no such agent", 404)
-    stem = portraits.portrait_stem(agent.name)
+    if "@" in name:  # On another PC; it wears the portrait it has there.
+        if not any(a["name"].lower() == name.lower() for a in request.app[SETTINGS]["link"].remote_agents()):
+            return error("no such agent", 404)
+        bare = name.partition("@")[0]
+    else:
+        try:
+            bare = request.app[MANAGER].get(name).name
+        except KeyError:
+            return error("no such agent", 404)
+    stem = portraits.portrait_stem(bare)
     if stem is None:
         return error("no portraits", 404)
     return web.FileResponse(PORTRAITS / f"{stem}.png")
@@ -654,6 +666,10 @@ async def on_startup(app):
                            builder=settings.get("builder"))
     dispatcher = Dispatcher(app[MANAGER], **settings.get("dispatcher", {}))
     settings["dispatcher_task"] = loop.create_task(dispatcher.run())
+    manager = app[MANAGER]
+    link = PeerLink(manager.hub, roster_here=lambda: set(manager.agents), **settings.get("peer_link", {}))
+    settings["link"] = link
+    settings["peer_task"] = loop.create_task(link.run())
     settings["tracker_task"] = loop.create_task(track_conversations(app[MANAGER]))
     if settings.get("check_agy", True):
         settings["agy_hub"] = await loop.run_in_executor(None, programs.agy_hub_registered)
@@ -671,10 +687,13 @@ async def track_conversations(manager, interval: float = 3.0):
 
 
 async def on_shutdown(app):
-    for name in ("dispatcher_task", "tracker_task"):
-        task = app[SETTINGS].get(name)
-        if task is not None:
-            task.cancel()
+    names = ("dispatcher_task", "tracker_task", "peer_task")
+    # Some are missing when startup failed halfway.
+    tasks = [task for task in map(app[SETTINGS].get, names) if task is not None]
+    for task in tasks:
+        task.cancel()
+    # The peer listener must be closed, and hub.db left alone, before the hub goes.
+    await asyncio.gather(*tasks, return_exceptions=True)
     await asyncio.get_running_loop().run_in_executor(None, app[MANAGER].stop_all)
 
 
@@ -689,13 +708,13 @@ async def favicon(request):
 def make_app(port: int, hub_db: str | None = None, *, builder=None,
              check_agy: bool = True, dispatcher: dict | None = None,
              picker=None, allow_hosts: list[str] | tuple[str, ...] | None = None,
-             auth_token: str | None = None) -> web.Application:
+             auth_token: str | None = None, peer_link: dict | None = None) -> web.Application:
     """``picker`` stands in for the folder dialog in tests: (initial) -> path or None."""
     app = web.Application(middlewares=[guard], client_max_size=1 << 20)
     app[SETTINGS] = dict(port=port, hub_db=hub_db, builder=builder, check_agy=check_agy,
                          dispatcher=dispatcher or {}, picker=picker or folders.pick_folder,
                          picking=False, allow_hosts=list(allow_hosts or ()),
-                         auth_token=auth_token)
+                         auth_token=auth_token, peer_link=peer_link or {})
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)

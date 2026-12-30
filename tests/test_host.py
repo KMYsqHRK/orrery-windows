@@ -611,6 +611,31 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         return seen
 
 
+class ShutdownTest(unittest.IsolatedAsyncioTestCase):
+    async def test_waits_for_every_task_and_survives_a_failed_startup(self):
+        from unittest import mock
+        from host import server
+
+        ended = []
+
+        async def work(name):
+            try:
+                await asyncio.sleep(60)
+            finally:
+                await asyncio.sleep(0.01)
+                ended.append(name)
+
+        for names in (["dispatcher_task"], ["dispatcher_task", "tracker_task", "peer_task"]):
+            with self.subTest(names=names):
+                ended.clear()
+                tasks = {name: asyncio.create_task(work(name)) for name in names}
+                await asyncio.sleep(0)
+                manager = mock.Mock()
+                manager.stop_all.side_effect = lambda: self.assertEqual(sorted(ended), sorted(names))
+                await server.on_shutdown({server.SETTINGS: tasks, server.MANAGER: manager})
+                manager.stop_all.assert_called_once()
+
+
 class LauncherTest(unittest.TestCase):
     def test_npm_shim_resolves_to_exe(self):
         with tempfile.TemporaryDirectory() as tmp:

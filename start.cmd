@@ -27,9 +27,9 @@ if not defined PY (
 )
 
 rem web.AppKey needs aiohttp 3.9 or later.
-"%PY%" -c "import winpty, pyte; from aiohttp import web; web.AppKey" >nul 2>nul
+"%PY%" -c "import winpty, pyte, cryptography; from aiohttp import web; web.AppKey" >nul 2>nul
 if %errorlevel% neq 0 (
-    echo Installing the host's packages ^(aiohttp, pywinpty, pyte^)...
+    echo Installing the host's packages ^(aiohttp, cryptography, pywinpty, pyte^)...
     "%PY%" -m pip install -r "%HERE%requirements.txt" || goto :fail
 )
 

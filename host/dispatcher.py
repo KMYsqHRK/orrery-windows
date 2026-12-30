@@ -43,15 +43,18 @@ def clean(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
+MAX_SENDER = 128  # name@peer: 64 + 1 + 63
+
+
 def notice(messages: list[dict]) -> str:
     """One line, no control characters: it is typed into a prompt."""
     fresh = "New" if any(not m.get("notified_ts") for m in messages) else "Unread"
     if len(messages) == 1:
         m = messages[0]
         urgent = f" [{m['importance']}]" if m["importance"] in ("high", "urgent") else ""
-        return (f"[ORRERY] {fresh} mail{urgent} from {clean(m['sender'], 64)}: "
+        return (f"[ORRERY] {fresh} mail{urgent} from {clean(m['sender'], MAX_SENDER)}: "
                 f"\"{clean(m['subject'], 100)}\". Call fetch_inbox to read it, then act on it.")
-    senders = ", ".join(dict.fromkeys(clean(m["sender"], 64) for m in messages))
+    senders = ", ".join(dict.fromkeys(clean(m["sender"], MAX_SENDER) for m in messages))
     return (f"[ORRERY] {len(messages)} {fresh.lower()} messages (from {senders}). "
             "Call fetch_inbox to read them, then act on them.")
 

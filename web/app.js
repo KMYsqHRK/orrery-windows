@@ -114,6 +114,8 @@ function el(tag, props = {}, ...children) {
 function same(a, b) { return a != null && b != null && a.toLowerCase() === b.toLowerCase(); }
 function current() { return state.agents.find((a) => same(a.name, selected)) || null; }
 function agentNamed(name) { return state.agents.find((a) => same(a.name, name)) || null; }
+// Agents on paired PCs, named bob@pc2. There is nothing to run or select here, only mail.
+function remoteAgents() { return Array.isArray(state.remote_agents) ? state.remote_agents : []; }
 function stateOf(agent) { return agent.status === 'running' ? agent.activity : agent.status; }
 function adapterList() { return Array.isArray(state.adapters) ? state.adapters : []; }
 function adapterOf(program) { return adapterList().find((a) => a.id === program) || null; }
@@ -131,7 +133,7 @@ function styledChip(program, text) {
 // from ORRERY's portrait set (licenses in third_party/orrery/CREDITS.md),
 // or a stable one by hash.
 function portraitFor(name) {
-  const agent = agentNamed(name);
+  const agent = agentNamed(name) || remoteAgents().find((a) => same(a.name, name));
   return agent && agent.portrait ? `/portraits/${encodeURIComponent(agent.portrait)}.png` : null;
 }
 
@@ -280,6 +282,35 @@ function renderRoster() {
         renderRoster();
       });
     }
+    list.append(card);
+  }
+  renderRemote(list, query);
+}
+
+// Below this PC's agents, in the same scrolling list, under the name of each PC.
+function renderRemote(list, query) {
+  const shown = remoteAgents().filter((agent) => !query
+    || `${agent.name} ${programLabel(agent.program) || ''}`.toLowerCase().includes(query));
+  shown.sort((a, b) => a.peer.localeCompare(b.peer));  // Stable: by name within a PC.
+  let peer = null;
+  for (const agent of shown) {
+    if (agent.peer !== peer) {
+      peer = agent.peer;
+      list.append(el('li', {className: 'cards-sep', textContent: peer, title: `ペアの PC: ${peer}`}));
+    }
+    const card = el('li', {
+      className: `card remote${agent.connected ? '' : ' offline'}`,
+      title: `${agent.name} とのメールを表示`,
+    },
+      face(agent.name),
+      el('span', {className: 'cname-row'},
+        el('span', {className: 'cname', textContent: agent.name}),
+        makeCopyButton(agent.name)),
+      el('span', {className: 'line'},
+        styledChip(agent.program || '', engineLabel(agent.program) || 'AGENT'),
+        el('span', {className: `dot ${agent.connected ? 'idle' : 'stopped'}`}),
+        el('span', {className: 'text', textContent: agent.connected ? '接続中' : '未接続'})));
+    card.addEventListener('click', () => window.OrreryWin.filterMail(agent.name));
     list.append(card);
   }
 }
@@ -571,6 +602,8 @@ function participants() {
       if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
     }
   }
+  // From the graph, someone without any mail can be chosen too: show what the list is narrowed to.
+  if (mailFilter !== 'ALL' && !names.has(mailFilter.toLowerCase())) names.set(mailFilter.toLowerCase(), mailFilter);
   return [...names.values()];
 }
 
