@@ -151,6 +151,24 @@ def read_claude_history(session_id: str, *, limit: int = 80, path: Path | None =
 
 # Claude Code resolves these to the latest model of each family, so the list does not age.
 MODEL_ALIASES = ("fable", "opus", "sonnet", "haiku")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# Claude Code cannot list its models, so these are kept by hand; one that is
+# missing can be typed in. Each with the efforts it takes.
+MODEL_VERSIONS = {
+    **dict.fromkeys(("claude-fable-5-2", "claude-fable-5-1", "claude-fable-5",
+                     "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7"), EFFORTS),
+    "claude-opus-4-6": ("low", "medium", "high", "max"),
+    **dict.fromkeys(("claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5"), EFFORTS),
+    "claude-sonnet-4-6": ("low", "medium", "high", "max"),
+    "claude-haiku-5-5": EFFORTS,
+    "claude-haiku-4-5": (),
+}
+
+
+def version_label(model: str) -> str:
+    """claude-opus-5-5 is Opus 5.5."""
+    family, _, version = model.removeprefix("claude-").partition("-")
+    return f"{family.capitalize()} {version.replace('-', '.')}"
 
 
 class ClaudeAdapter(AgentAdapter):
@@ -169,8 +187,8 @@ class ClaudeAdapter(AgentAdapter):
     exe_env = "ORRERY_CLAUDE"
     supports_model = True
     model_placeholder = "モデルを探す・正式名を入力（claude-…）"
-    model_hint = "どれも、その系列の最新モデルです。"
-    efforts = ("low", "medium", "high", "xhigh", "max")
+    model_hint = "（最新）は、その系列に新しいモデルが出ると自動で切り替わります。"
+    efforts = EFFORTS
     supports_history = True
     image_paste_key = "\x1bv"
     intercept_ctrl_v = True
@@ -178,7 +196,9 @@ class ClaudeAdapter(AgentAdapter):
     client_keywords = ("claude",)
 
     def available_models(self) -> list[dict]:
-        return [dict(id=name, label=name.capitalize(), efforts=list(self.efforts)) for name in MODEL_ALIASES]
+        return ([dict(id=name, label=f"{name.capitalize()}（最新）", efforts=list(EFFORTS)) for name in MODEL_ALIASES]
+                + [dict(id=name, label=version_label(name), efforts=list(efforts))
+                   for name, efforts in MODEL_VERSIONS.items()])
 
     def build_launch(self, exe: str, ctx: LaunchContext) -> Launch:
         mcp = ctx.folder / "mcp.json"

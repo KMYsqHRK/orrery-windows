@@ -152,6 +152,11 @@ class AdapterRegistryTest(unittest.TestCase):
         self.assertEqual(claude("opus", "High"), ("opus", "high"))
         self.assertEqual(claude("", "low"), (None, "low"))
         self.assertEqual(claude("claude-x", None), ("claude-x", None))
+        self.assertEqual(claude("claude-opus-5-5", "xhigh"), ("claude-opus-5-5", "xhigh"))
+        self.assertIn("Opus 5.5", [m["label"] for m in adapters.CLAUDE.available_models()])
+        for model, effort in (("claude-opus-4-6", "xhigh"), ("claude-haiku-4-5", "low")):
+            with self.assertRaises(ValueError):
+                claude(model, effort)
         for effort in ("turbo", "--resume"):
             with self.assertRaises(ValueError):
                 claude("opus", effort)

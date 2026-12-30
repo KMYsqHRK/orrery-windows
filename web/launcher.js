@@ -229,7 +229,7 @@ const OrreryLauncher = (() => {
       chips.folder.replaceChildren(icon('folder'), el('span', {textContent: cwd.split(/[\\/]/).filter(Boolean).pop() || 'フォルダを選ぶ'}));
       chips.folder.title = cwd || '作業フォルダ';
       chips.folder.classList.toggle('missing', !cwd);
-      submit.disabled = busy || !cwd || !adapter;
+      submit.disabled = busy || !adapter;
     }
 
     function renderFolders() {
@@ -238,7 +238,7 @@ const OrreryLauncher = (() => {
           el('span', {className: 'ol-item-name', textContent: cwd.split(/[\\/]/).filter(Boolean).pop() || cwd}),
           el('span', {className: 'ol-item-note', textContent: cwd}));
         item.setAttribute('aria-pressed', String(cwd === path.value.trim()));
-        item.addEventListener('click', () => { path.value = cwd; renderFolders(); renderChips(); });
+        item.addEventListener('click', () => { path.value = cwd; fail(''); renderFolders(); renderChips(); });
         return item;
       }));
     }
@@ -287,7 +287,7 @@ const OrreryLauncher = (() => {
       if (!effort && (take || beyond)) pick();
     });
     reset.addEventListener('click', () => { effort = ''; renderEffort(); renderChips(); range.focus(); });
-    path.addEventListener('input', () => { renderFolders(); renderChips(); });
+    path.addEventListener('input', () => { fail(''); renderFolders(); renderChips(); });
     path.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
@@ -319,6 +319,11 @@ const OrreryLauncher = (() => {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (busy) return;
+      if (!path.value.trim()) {
+        openSheet('folder');
+        fail('作業フォルダを選んでください。');
+        return;
+      }
       busy = true;
       renderChips();
       fail('');
