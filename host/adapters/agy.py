@@ -84,14 +84,16 @@ def _append_agy_record(items: list[dict], raw: str) -> None:
                 tools.append({"name": tname, "summary": tool_summary(tname, call.get("args"))})
         if not text and not tools:
             return
+        model = str(rec.get("model") or "")
         if not text and tools and items and items[-1]["role"] == "assistant":
             items[-1]["tools"].extend(tools)
+            items[-1]["model"] = model or items[-1].get("model", "")
             if ts:
                 items[-1]["ts"] = ts
         else:
             clipped, truncated = clip_history_text(text) if text else ("", False)
             items.append({"role": "assistant", "text": clipped, "tools": tools, "ts": ts,
-                          "truncated": truncated or content_truncated})
+                          "truncated": truncated or content_truncated, "model": model})
 
 
 def agy_brain() -> Path:
@@ -180,6 +182,12 @@ def hub_registration(listing: str, server: Path = MCP_SERVER) -> bool | str:
     return False
 
 
+def model_ids(listing: str) -> list[str]:
+    """The ids in ``agy models``: one line each, the id, a tab and its display name."""
+    ids = (line.split("\t", 1)[0].strip() for line in listing.splitlines() if "\t" in line)
+    return list(dict.fromkeys(i for i in ids if i))
+
+
 class AgyAdapter(AgentAdapter):
     id = "agy"
     label = "Antigravity"
@@ -194,12 +202,36 @@ class AgyAdapter(AgentAdapter):
         "compact": "AG",
     }
     exe_env = "ORRERY_AGY"
-    supports_model = False
+    supports_model = True
+    model_placeholder = "空欄なら既定（候補から選択）"
+    model_hint = "名前の末尾（-low / -high など）は、考える深さです。"
     supports_history = True
     image_paste_key = "\x16"
     intercept_ctrl_v = False
     cli_exe_names = frozenset({"agy.exe"})
     client_keywords = ("antigravity", "agy", "jetski", "gemini")
+
+    def __init__(self) -> None:
+        self._models: list[str] = []
+
+    def available_models(self) -> list[str]:
+        return list(self._models)
+
+    def refresh_models(self, *, runner=None) -> bool:
+        """Ask ``agy models``, which goes online: seconds, at times half a minute."""
+        exe = self.find_executable()
+        if exe is None:
+            return False
+        run = runner or subprocess.run
+        try:
+            done = run([exe, "models"], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=90, creationflags=NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        found = model_ids(done.stdout) if done.returncode == 0 else []
+        if found:
+            self._models = found
+        return bool(found)
 
     def find_executable(self) -> str | None:
         found = super().find_executable()
@@ -221,6 +253,8 @@ class AgyAdapter(AgentAdapter):
             conversation = ctx.conversation
         else:
             conversation = None  # Found once its file appears (track_conversations).
+        if ctx.model:
+            argv += ["--model", ctx.model]
         return Launch(argv=argv + list(ctx.extra_args or []), env=ctx.env, conversation=conversation)
 
     def transcript_path(self, conversation_id: str) -> Path | None:

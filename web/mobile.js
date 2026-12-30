@@ -98,6 +98,9 @@ function el(tag, props = {}, ...children) {
 function same(a, b) { return a != null && b != null && a.toLowerCase() === b.toLowerCase(); }
 function current() { return state.agents.find((a) => same(a.name, selected)) || null; }
 function stateOf(agent) { return agent.status === 'running' ? agent.activity : agent.status; }
+/** The model an agent answers with, else the one it was created with. */
+function modelOf(agent) { return agent.model_used || agent.model || ''; }
+function shortModel(agent) { return modelOf(agent).split('/').pop(); }
 function folderName(path) { return (path || '').split(/[\\/]/).filter(Boolean).pop() || path; }
 function adapterList() { return Array.isArray(state.adapters) ? state.adapters : []; }
 function adapterOf(program) { return adapterList().find((a) => a.id === program) || null; }
@@ -203,14 +206,14 @@ function renderAgents() {
   list.replaceChildren();
   $('m-agents-empty').hidden = state.agents.length > 0;
   for (const agent of state.agents) {
-    const hay = `${agent.name} ${programLabel(agent.program)} ${agent.model || ''} ${agent.cwd}`.toLowerCase();
+    const hay = `${agent.name} ${programLabel(agent.program)} ${modelOf(agent)} ${agent.cwd}`.toLowerCase();
     if (q && !hay.includes(q)) continue;
     const s = stateOf(agent);
     const running = agent.status === 'running';
     const card = el('li', {
       className: `m-card${same(agent.name, selected) ? ' selected' : ''}${s === 'attention' ? ' attention' : ''}`,
     });
-    const subParts = [agent.model ? (agent.model.split('/').pop() || agent.model) : '', folderName(agent.cwd)].filter(Boolean);
+    const subParts = [shortModel(agent), folderName(agent.cwd)].filter(Boolean);
     const top = el('div', {className: 'm-card-top'},
       face(agent),
       el('div', {className: 'm-card-info'},
@@ -730,7 +733,10 @@ $('m-new-btn').addEventListener('click', () => {
   $('m-create').showModal();
 });
 
-$('m-create-form').elements.program.addEventListener('change', syncModelField);
+$('m-create-form').elements.program.addEventListener('change', () => {
+  $('m-create-form').elements.model.value = '';  // Another CLI does not know that model.
+  syncModelField();
+});
 
 $('m-create-form').addEventListener('submit', async (event) => {
   if (event.submitter && event.submitter.value === 'cancel') return;

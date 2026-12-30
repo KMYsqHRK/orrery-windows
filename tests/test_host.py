@@ -329,6 +329,29 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         async with self.http.get(self.base + "/api/state") as response:
             self.assertIsNone((await response.json())["node"])  # Not paired: this PC has no name.
 
+    async def test_state_tells_the_model_in_use(self):
+        from unittest import mock
+
+        from host.server import MANAGER
+
+        manager = self.app[MANAGER]
+        agent = manager.create("alice", "claude", self.tmp.name, model="opus")
+        agent.conversation = "one"
+
+        async def shown():
+            async with self.http.get(self.base + "/api/state") as response:
+                (row,) = (await response.json())["agents"]
+            return row["model"], row["model_used"]
+
+        self.assertEqual(await shown(), ("opus", None))  # It has not answered yet.
+        with mock.patch("host.adapters.CLAUDE.model_used", return_value="claude-x") as used:
+            manager.track_models()
+            manager.track_models()
+        self.assertEqual(used.call_count, 1)  # Stopped: read once.
+        self.assertEqual(await shown(), ("opus", "claude-x"))
+        agent.conversation = "two"
+        self.assertEqual(await shown(), ("opus", None))
+
     async def test_blank_name_gets_an_unused_scientist(self):
         from host import portraits
         from host.server import MANAGER

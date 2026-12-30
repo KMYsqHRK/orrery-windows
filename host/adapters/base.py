@@ -319,7 +319,15 @@ class AgentAdapter:
         raise NotImplementedError
 
     def available_models(self) -> list[str]:
+        """Suggestions for the model field; must not block (every state poll reads it)."""
         return []
+
+    def refresh_models(self) -> bool:
+        """Fetch what available_models() gives, where that takes a while. Blocking.
+
+        False if it failed and is worth another try later.
+        """
+        return True
 
     def clean_model(self, model: object) -> str | None:
         if not self.supports_model or not isinstance(model, str):
@@ -329,7 +337,17 @@ class AgentAdapter:
             return None
         if len(text) > MAX_MODEL_LEN:
             raise ValueError(f"model name must be at most {MAX_MODEL_LEN} characters")
+        if text.startswith("-") or not text.isprintable():
+            raise ValueError("model name must not start with '-' or hold control characters")
         return text
+
+    def model_used(self, conversation: str | None) -> str | None:
+        """The model of the latest answer in the conversation, if its transcript tells. Blocking."""
+        path = self.transcript_path(conversation) if self.supports_history and conversation else None
+        if path is None:
+            return None
+        items = self.read_history(conversation, limit=300, path=path)
+        return next((item["model"] for item in reversed(items) if item.get("model")), None)
 
     # Conversations, history & background tracking -----------------------
 

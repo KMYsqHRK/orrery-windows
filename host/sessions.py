@@ -112,7 +112,7 @@ class Agent:
     cwd: str
     conversation: str | None = None  # Its own conversation, which RESUME reopens.
     extra_args: list[str] | None = None  # Per-agent CLI arguments (e.g. --model).
-    model: str | None = None             # Optional provider/model override (OpenCode).
+    model: str | None = None             # As the CLI names it; None: its default.
 
 
 class Session:
@@ -351,6 +351,7 @@ class Manager:
                  host_url: str | None = None, host_token: str | None = None, builder=None):
         self.queued: dict[str, int] = {}  # Pending notices per agent, set by the dispatcher.
         self.waiting: dict[str, str] = {}  # Why those notices wait.
+        self.models_used: dict[str, tuple[str | None, str | None]] = {}  # (conversation, model) per agent.
         self.paused: set[str] = set()  # Agents whose wake budget ran out.
         self.loop, self.hub_db, self.host_url = loop, hub_db, host_url
         self.host_token = host_token
@@ -502,6 +503,20 @@ class Manager:
         for adapter in adapters.all_adapters():
             adapter.track_conversations(self)
 
+    def track_models(self) -> None:
+        """Note the model each agent really answers with (blocking).
+
+        It may differ from the one it was created with: that is often left
+        blank, and /model changes it.
+        """
+        for key, agent in list(self.agents.items()):
+            conversation, session = agent.conversation, self.sessions.get(key)
+            known = self.models_used.get(key)
+            if known and known[0] == conversation and (session is None or session.status != "running"):
+                continue  # Stopped: its transcript does not grow.
+            adapter = adapters.find_adapter(agent.program)
+            self.models_used[key] = (conversation, adapter.model_used(conversation) if adapter else None)
+
     def track_agy(self) -> None:
         """Give each running Antigravity agent the conversation it just began."""
         adapters.AGY.track_conversations(self)
@@ -514,6 +529,10 @@ class Manager:
     def stop_all(self) -> None:
         for session in self.sessions.values():
             session.stop()
+
+    def _model_used(self, key: str, agent: Agent) -> str | None:
+        conversation, model = self.models_used.get(key, (None, None))
+        return model if conversation == agent.conversation else None
 
     def snapshot(self) -> list[dict]:
         unread = {a["name"].lower(): a["unread"] for a in self.hub.agents()}
@@ -530,6 +549,7 @@ class Manager:
                             started_ts=session.started_ts if session else None,
                             last_output=session.last_output if session else None,
                             activity=act,
+                            model_used=self._model_used(key, agent),
                             attention_text=attn_text or None,
                             unread=unread.get(key, 0), queued=self.queued.get(key, 0),
                             waiting=self.waiting.get(key), paused=key in self.paused))

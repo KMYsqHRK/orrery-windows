@@ -113,6 +113,9 @@ function el(tag, props = {}, ...children) {
 
 function same(a, b) { return a != null && b != null && a.toLowerCase() === b.toLowerCase(); }
 function current() { return state.agents.find((a) => same(a.name, selected)) || null; }
+/** The model an agent answers with, else the one it was created with. */
+function modelOf(agent) { return agent.model_used || agent.model || ''; }
+function shortModel(agent) { return modelOf(agent).split('/').pop(); }
 function agentNamed(name) { return state.agents.find((a) => same(a.name, name)) || null; }
 // Agents on paired PCs, named bob@pc2. There is nothing to run or select here, only mail.
 function remoteAgents() { return Array.isArray(state.remote_agents) ? state.remote_agents : []; }
@@ -216,7 +219,7 @@ function renderRoster() {
   list.replaceChildren();
   $('empty').hidden = state.agents.length > 0;
   for (const agent of state.agents) {
-    const haystack = `${agent.name} ${programLabel(agent.program)} ${agent.model || ''} ${agent.cwd}`.toLowerCase();
+    const haystack = `${agent.name} ${programLabel(agent.program)} ${modelOf(agent)} ${agent.cwd}`.toLowerCase();
     if (query && !haystack.includes(query)) continue;
     const s = stateOf(agent);
     const badges = el('span', {className: 'badges'});
@@ -226,9 +229,8 @@ function renderRoster() {
     if (agent.unread) badges.append(el('span', {className: 'badge', textContent: agent.unread, title: '未読メール'}));
     const engineRow = el('span', {className: 'chips-row'},
       styledChip(agent.program, engineLabel(agent.program)));
-    if (agent.model) {
-      const shortModel = agent.model.split('/').pop() || agent.model;
-      engineRow.append(el('span', {className: 'chip', textContent: shortModel, title: agent.model}));
+    if (modelOf(agent)) {
+      engineRow.append(el('span', {className: 'chip', textContent: shortModel(agent), title: `モデル: ${modelOf(agent)}`}));
     }
     const nameRow = el('span', {className: 'cname-row'},
       el('span', {className: 'cname', textContent: agent.name}),
@@ -325,7 +327,7 @@ function renderStage() {
     copyBtn.setAttribute('aria-label', `${agent.name} をコピー`);
   }
   $('stage-meta').textContent = agent
-    ? [programLabel(agent.program), agent.model, ACTIVITY[stateOf(agent)] || stateOf(agent), agent.cwd]
+    ? [programLabel(agent.program), modelOf(agent), ACTIVITY[stateOf(agent)] || stateOf(agent), agent.cwd]
       .filter(Boolean).join(' · ')
     : '';
   const running = agent && agent.status === 'running';
@@ -770,7 +772,10 @@ $('new-agent').addEventListener('click', () => {
   $('create').showModal();
 });
 
-$('create-form').elements.program.addEventListener('change', syncModelField);
+$('create-form').elements.program.addEventListener('change', () => {
+  $('create-form').elements.model.value = '';  // Another CLI does not know that model.
+  syncModelField();
+});
 
 $('create-form').addEventListener('submit', async (event) => {
   if (event.submitter && event.submitter.value === 'cancel') return;
