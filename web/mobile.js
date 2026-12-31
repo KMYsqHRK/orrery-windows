@@ -297,9 +297,11 @@ function detectOptionNumbers(text) {
   return Array.from({length: max}, (_, i) => i + 1);
 }
 
-function renderQuickButtons(attnText) {
-  const nums = detectOptionNumbers(attnText);
-  const sig = nums.join(',');
+function renderQuickButtons(attnText, program) {
+  const permission = OrreryRemote.permissionKeys(attnText);
+  const nums = permission ? [] : detectOptionNumbers(attnText);
+  const enter = program === 'opencode' ? '' : '\r';  // There a number answers at once; Enter would answer the next question.
+  const sig = `${permission ? 'permission' : nums.join(',')}|${enter}`;
   if (sig === quickSig) return;
   quickSig = sig;
   const row = $('m-quick-row');
@@ -310,10 +312,11 @@ function renderQuickButtons(attnText) {
       className: n === 1 ? 'm-qbtn accent' : 'm-qbtn',
       textContent: String(n),
     });
-    btn.dataset.input = `${n}\r`;
+    btn.dataset.input = `${n}${enter}`;
     nodes.push(btn);
   }
-  for (const [label, seq, cls, aria] of [
+  for (const [label, seq, cls, aria] of permission ? permission.map(([label, key]) =>
+    [label, key, key === '\r' ? 'm-qbtn accent' : 'm-qbtn danger', '']) : [
     ['↑', '\x1b[A', 'm-qbtn', 'Up'],
     ['↓', '\x1b[B', 'm-qbtn', 'Down'],
     ['Enter', '\r', 'm-qbtn', ''],
@@ -370,7 +373,7 @@ function renderChatHeader() {
   const showQuick = running && s === 'attention';
   $('m-quick').hidden = !showQuick;
   const attnText = (agent.attention_text || '').trim();
-  if (showQuick) renderQuickButtons(attnText);
+  if (showQuick) renderQuickButtons(attnText, agent.program);
   const showPreview = showQuick && chatView !== 'screen' && Boolean(attnText);
   $('m-attn-preview').hidden = !showPreview;
   if (showPreview) {

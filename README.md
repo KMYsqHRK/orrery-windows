@@ -40,10 +40,10 @@ start.cmd
 
 必要な Python パッケージが自動でインストールされ、ブラウザで `http://127.0.0.1:8791/` が開きます。
 
-1. 画面の **NEW AGENT** を開き、CLI（Claude Code / Antigravity / OpenCode / Codex）と作業フォルダを選びます（名前を空にすると自動で付きます）。モデルとエフォート（考える深さ）も別々に選べ、`Default` なら CLI の設定のままです。選んだ内容は、停止後の START / RESUME でも使われます。左の一覧と Planetarium には、Claude Code・Antigravity・Codex では最後の返答に使われたモデルとエフォートが出ます（端末の `/model` や `/effort` で変えると、次の返答から変わります）。
+1. 画面の **NEW AGENT** を開き、CLI（Claude Code / Antigravity / OpenCode / Codex）と作業フォルダを選びます（名前を空にすると自動で付きます）。モデルとエフォート（考える深さ）も別々に選べ、`Default` なら CLI の設定のままです。選んだ内容は、停止後の START / RESUME でも使われます。左の一覧と Planetarium には、最後の返答に使われたモデルとエフォートが出ます（端末の `/model` や `/effort` で変えると、次の返答から変わります）。
    - **Claude Code**：Opus 5.5 のようにバージョンを決めるか、`Opus (latest)` のように系列の最新モデルを選びます。候補にないモデルは、`claude-` で始まる正式名を入力します。
    - **Antigravity**：`agy models` の一覧から選びます（host の起動後に取得するため、出るまで 30 秒ほどかかることがあります。その後も 1 時間ごとに更新します）。選べるエフォートはモデルによって違います。
-   - **OpenCode**：`~/.config/opencode/opencode.json` / `opencode.jsonc` の設定から選ぶか、`provider/model` 形式で入力します。エフォートの指定はありません。起動後も端末の `Ctrl+X M` で切り替えられます。
+   - **OpenCode**：`~/.config/opencode/opencode.json` / `opencode.jsonc` の設定から選ぶか、`provider/model` 形式で入力します。エフォートの指定はありません。起動後も端末の `Ctrl+X M` で切り替えられます。会話は OpenCode 2 系の記録（`~/.local/share/opencode/opencode.db`）から読みます。端末で別のセッションに切り替えても、HISTORY は起動時の会話のままです。
    - **Codex**：モデルは一覧（`codex debug models`）から選ぶか、名前を入力します。接続先と承認の方針は `~/.codex/config.toml` の設定のままです。**この PC で初めて起動すると、サンドボックスの設定を聞かれます**。端末の画面で内容を読んで選んでください（1 番は管理者権限が要り、Windows に専用のユーザーとファイアウォールの規則が追加されます）。会話の表示と RESUME は、最初の返答が終わってから使えます。config.toml の `notify` は、ORRERY から起動したエージェントでは使われません（ORRERY が返答の終わりを知るために使います）。
 2. Antigravity を使う場合は、画面上部に表示される **REGISTER** を押して MCP を登録します（Claude Code・OpenCode・Codex は起動時に自動で繋がります。OpenCode は `--standalone --session <id>` と `OPENCODE_CONFIG_CONTENT` でエージェントごとに独立サーバー・固有セッション・`orrery-hub` MCP と許可ルールを注入するため、既存の `opencode.json` 設定を壊さず全体登録も不要です）。
 3. ツール呼び出しの確認を省きたい場合、Antigravity は `~/.gemini/antigravity-cli/settings.json` の `permissions.allow` に `mcp(orrery-hub/*)` を追加してください。
@@ -110,7 +110,7 @@ python hub\cli.py peer access pc2 full
 - **見ていた質問が変わっていたら**、回答は送られません。届いたか分からないときは、その旨を表示します。自動では送り直しません。
 - **操作の記録**：操作された側の PC で `python hub\cli.py peer log` を実行すると、いつ、どの PC が、何をしたかを見られます。指示と質問の文面も、その PC の `%LOCALAPPDATA%\orrery-win\peer_operations.jsonl` に残ります。
 - 閲覧には両方の PC が 1.6.0 以降、操作には 1.7.0 以降、相手の PC の中だけのメールを図に出すには 1.8.0 以降である必要があります。片方が古くても、メールは今までどおり使えます。
-- OpenCode は会話の表示に対応していないため、画面の文字だけが見えます。
+- OpenCode の会話を見るには、相手の PC が 1.11.0 以降である必要があります。それより古いと、画面の文字だけが見えます。
 - **スマホの画面**でも、同じように閲覧と操作ができます。スマホがつながるのはこの PC だけで、相手の PC へはこの PC の host が中継します。そのため、**この PC の画面を開ける人は、`full` を許可してくれた相手の PC も操作できます**。
 
 ## 依存
