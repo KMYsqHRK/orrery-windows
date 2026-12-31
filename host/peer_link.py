@@ -215,7 +215,8 @@ class PeerLink:
         for path in self.files:
             try:
                 stat = path.stat()
-                out.append((stat.st_mtime_ns, stat.st_size))
+                # Every save is a new file; "mail" and "full" are of the same size.
+                out.append((stat.st_mtime_ns, stat.st_size, stat.st_ino))
             except FileNotFoundError:
                 out.append(None)
         return tuple(out)

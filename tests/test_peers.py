@@ -746,8 +746,32 @@ class PairingTest(unittest.TestCase):
         self.assertIn("keeps full access", said)
         self.assertEqual((status, access()), (0, {"laptop": "full"}))
         # A new certificate nobody looked at does not inherit it.
-        self.assertNotIn("keeps full access", self.join_again("--renew"))
+        said = self.join_again("--renew")
+        self.assertNotIn("keeps full access", said)
+        self.assertIn("will have mail only", said)
         self.assertEqual(access(), {"laptop": "mail"})
+        self.assertNotIn("will have mail only", self.join_again())  # Nothing is lost this time.
+
+    def test_a_pc_does_not_take_over_the_access_of_another(self):
+        def peer(sha256, access="mail"):
+            return peers.Peer("127.0.0.1", 1, "", sha256, "", access)
+
+        config = peers.load(self.paired())
+        config.peers = {"pc2": peer("a" * 64, "full"), "pc3": peer("b" * 64)}
+        # pc3, known and mail only, joins under the name of pc2, even with a person confirming.
+        self.assertEqual(peers.access_after_join(config, "pc2", peer("b" * 64), True), "mail")
+        self.assertEqual(peers.access_after_join(config, "pc2", peer("a" * 64), False), "full")
+
+    def test_access_change_is_noticed_within_one_clock_tick(self):
+        path = self.paired()
+        link = mock.Mock(files=[path])
+        before, times = PeerLink.stamp(link), path.stat()
+        with mock.patch.dict(os.environ, ORRERY_WIN_STATE=str(path.parent)):
+            peers.set_access("pc2", "full")
+            with self.assertRaises(peers.PeerError):
+                peers.set_access("pc2", "all")
+        os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
+        self.assertNotEqual(PeerLink.stamp(link), before)
 
 
 @unittest.skipUnless(sys.platform == "win32" and peers is not None, "needs Windows, aiohttp and cryptography")

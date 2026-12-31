@@ -341,6 +341,8 @@ def access_after_join(config: Config, label: str, peer: Peer, confirmed: bool) -
 
 
 def set_access(label: str, access: str) -> None:
+    if access not in (MAIL, FULL):
+        raise PeerError(f"access is {MAIL} or {FULL}, not {access}")
     config = load()
     if config is None or label not in config.peers:
         raise PeerError(f"{label} is not paired with this PC")

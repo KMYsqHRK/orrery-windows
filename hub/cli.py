@@ -85,6 +85,10 @@ def peer_command(args, hub: Hub) -> int:
         by_hand = args.fingerprint is None
         if peers.access_after_join(config, label, peer, by_hand) == peers.FULL:
             print(f"{label} keeps full access: it can run commands on this PC.")
+        elif any(known.access == peers.FULL for name, known in config.peers.items()
+                 if name == label or known.sha256 == peer.sha256):
+            print(f"{label} will have mail only: this does not carry over the full access given before. "
+                  f"To give it again: peer access {label} full")
         if args.fingerprint is not None:
             if args.fingerprint.strip().lower() != peers.short(peer.sha256):
                 raise HubError("the fingerprint is not the same; nothing was changed")
