@@ -32,12 +32,12 @@ MARK = "›"  # Opens the prompt, a sent prompt in the conversation, and the cho
 # "• Working (4s • esc to interrupt)", a few rows above the prompt.
 CODEX_BUSY = re.compile(r"^\s*\S .*\(.*\besc to interrupt\)")
 STATUS_ROWS = 10
-# That row goes away while the answer is being written; the very last row tells then.
+# That row goes away while the answer is being written; the rows below the prompt tell then.
 CODEX_WRITING = re.compile(r"(?:^|·)\s*esc to interrupt\b")
 # The first start on Windows asks how to sandbox, and takes no prompt while it sets that up.
 CODEX_WAIT = re.compile(r"^\s*› Input disabled\b")
 # Ends a question: "Press enter to confirm or esc to cancel", "enter select · esc back".
-CODEX_KEYS = re.compile(r"^\s*(?:press )?enter (?:to )?(?:select|confirm|continue|submit)\b",
+CODEX_KEYS = re.compile(r"(?:^|·)\s*(?:press )?enter (?:to )?(?:select|confirm|continue|submit)\b",
                         re.IGNORECASE | re.MULTILINE)
 CODEX_OPTION = re.compile(r"^\s*›\s*\d+\.\s", re.MULTILINE)
 CODEX_HEADING = re.compile(r"^\s*(?:Would you like to|Do you want to|Do you trust|Set up the Codex)\b", re.IGNORECASE)
@@ -273,7 +273,8 @@ class CodexAdapter(AgentAdapter):
                     else "busy")
         if CODEX_WAIT.match(rows[top + 1]):
             return "busy"
-        if CODEX_WRITING.search(bottom(rows, 1)[0]):
+        end = next(i for i in range(top + 1, len(rows)) if RULE.match(rows[i]))
+        if any(CODEX_WRITING.search(row) for row in rows[end + 1:]):
             return "busy"
         above = rows[max(0, top - STATUS_ROWS):top]
         return "busy" if any(CODEX_BUSY.match(row) for row in above) else "idle"

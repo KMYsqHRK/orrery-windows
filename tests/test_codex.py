@@ -70,7 +70,9 @@ class ScreenTest(unittest.TestCase):
             (SANDBOX, "dialog"),
             ([""] * 10, "busy"),
             (prompt() + ["  ← for agents · esc to interrupt      ⚠ 1 warning · f2 to view"], "busy"),
+            (prompt() + ["  ← for agents · esc to interrupt", "  ⚠ 1 warning · f2 to view"], "busy"),
             (prompt() + ["  ← for agents · ? for shortcuts"], "idle"),
+            (prompt() + ["› First", "  Second", "  ↑/↓ to navigate · enter to confirm · esc to cancel"], "dialog"),
             (prompt("› 1. a list\n  2. typed here"), "idle"),
             (prompt("› an old one") + QUESTION, "dialog"),  # A box left in the conversation.
             ([RULE, "› 1. Yes, proceed (y)", "  2. No", RULE, "  Press enter to confirm or esc to cancel"], "dialog"),
