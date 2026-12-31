@@ -118,8 +118,9 @@ function modelOf(agent) { return agent.model_used || agent.model || ''; }
 function effortOf(agent) { return agent.effort_used || agent.effort || ''; }
 function shortModel(agent) { return modelOf(agent).split('/').pop() || modelOf(agent); }
 function agentNamed(name) { return state.agents.find((a) => same(a.name, name)) || null; }
-// Agents on paired PCs, named bob@pc2. There is nothing to run or select here, only mail.
+// Agents on paired PCs, named bob@pc2. Nothing here runs them; that PC may let this one look.
 function remoteAgents() { return Array.isArray(state.remote_agents) ? state.remote_agents : []; }
+function currentRemote() { return remoteAgents().find((a) => same(a.name, selected)) || null; }
 function stateOf(agent) { return agent.status === 'running' ? agent.activity : agent.status; }
 function adapterList() { return Array.isArray(state.adapters) ? state.adapters : []; }
 function adapterOf(program) { return adapterList().find((a) => a.id === program) || null; }
@@ -304,8 +305,8 @@ function renderRemote(list, query) {
       list.append(el('li', {className: 'cards-sep', textContent: peer, title: `ペアの PC: ${peer}`}));
     }
     const card = el('li', {
-      className: `card remote${agent.connected ? '' : ' offline'}`,
-      title: `${agent.name} とのメールを表示`,
+      className: `card remote${agent.connected ? '' : ' offline'}${same(agent.name, selected) ? ' selected' : ''}`,
+      title: `${agent.name} の会話と画面、メールを表示`,
     },
       face(agent.name),
       el('span', {className: 'cname-row'},
@@ -322,12 +323,16 @@ function renderRemote(list, query) {
 
 function renderStage() {
   const agent = current();
-  $('stage-title').textContent = agent ? agent.name : '—';
+  const remote = currentRemote();
+  $('stage-title').textContent = agent ? agent.name : remote ? remote.name : '—';
+  document.querySelector('.pane.stage').classList.toggle('remote', Boolean(remote));
+  $('stage-peer').hidden = !remote;
+  $('stage-peer').textContent = remote ? `別の PC: ${remote.peer}` : '';
   const copyBtn = $('btn-copy-name');
-  copyBtn.hidden = !agent;
-  if (agent && !copyBtn.classList.contains('copied')) {
+  copyBtn.hidden = !agent && !remote;
+  if ((agent || remote) && !copyBtn.classList.contains('copied')) {
     copyBtn.innerHTML = COPY_ICON;
-    copyBtn.setAttribute('aria-label', `${agent.name} をコピー`);
+    copyBtn.setAttribute('aria-label', `${(agent || remote).name} をコピー`);
   }
   $('stage-meta').textContent = agent
     ? [programLabel(agent.program), modelOf(agent), effortOf(agent), ACTIVITY[stateOf(agent)] || stateOf(agent), agent.cwd]
@@ -339,9 +344,18 @@ function renderStage() {
   $('btn-stop').hidden = !running;
   $('btn-remove').hidden = !agent;
   $('composer').hidden = !running;
-  const adapter = agent ? adapterOf(agent.program) : null;
+  const adapter = agent || remote ? adapterOf((agent || remote).program) : null;
   const canHistory = Boolean(adapter && adapter.supports_history);
   $('stage-mode').hidden = !canHistory;
+  $('mode-term').textContent = remote ? 'SCREEN' : 'TERMINAL';
+  for (const [key, view] of terminals) view.el.hidden = !same(key, selected);
+  if (remote) {
+    renderRemoteStage(remote, canHistory);
+    return;
+  }
+  $('remote-note').hidden = $('remote-screen').hidden = true;
+  remoteView = null;  // Nothing of it is kept once another agent is on stage.
+  $('remote-screen').textContent = '';
   if (!canHistory && stageMode === 'history') stageMode = 'terminal';
   $('mode-term').classList.toggle('on', stageMode === 'terminal');
   $('mode-history').classList.toggle('on', stageMode === 'history');
@@ -352,56 +366,139 @@ function renderStage() {
     $('composer-face').replaceWith(Object.assign(img, {id: 'composer-face'}));
     $('composer-name').textContent = agent.name;
   }
-  for (const [key, view] of terminals) view.el.hidden = !same(key, selected);
   if (agent) attach(agent.name);
   if (stageMode === 'history' && agent) refreshHistory();
 }
 
 async function refreshHistory(force = false) {
   const agent = current();
-  const box = $('history-view');
   if (!agent || stageMode !== 'history') return;
   try {
     const data = await api('GET', `/api/agents/${encodeURIComponent(agent.name)}/history?limit=120`);
-    const msgs = data.messages || [];
-    const sig = `${agent.name}:${msgs.length}:${msgs.length ? msgs[msgs.length - 1].ts + (msgs[msgs.length - 1].text || '').length + (msgs[msgs.length - 1].tools || []).length : ''}`;
-    if (!force && sig === historySig) return;
-    historySig = sig;
-    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-    const prevScrollTop = box.scrollTop;
-    box.replaceChildren();
-    if (!msgs.length) {
-      box.append(el('p', {className: 'h-empty', textContent: 'まだ会話履歴がありません。プロンプトを送るとここに表示されます。'}));
+    if (!same(agent.name, selected)) return;  // Another agent is on stage by now.
+    renderHistory(agent.name, 'YOU', data.messages || [], force);
+  } catch (_) {}
+}
+
+function renderHistory(name, user, msgs, force) {
+  const box = $('history-view');
+  const last = msgs[msgs.length - 1];
+  const sig = `${name}:${msgs.length}:${last ? last.ts + (last.text || '').length + (last.tools || []).length : ''}`;
+  if (!force && sig === historySig) return;
+  historySig = sig;
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const prevScrollTop = box.scrollTop;
+  box.replaceChildren();
+  if (!msgs.length) {
+    box.append(el('p', {className: 'h-empty', textContent: name.includes('@') ? 'まだ会話履歴がありません。'
+      : 'まだ会話履歴がありません。プロンプトを送るとここに表示されます。'}));
+    return;
+  }
+  msgs.forEach((m, idx) => {
+    if (m.role === 'system') {
+      box.append(el('div', {className: 'h-sys', textContent: m.text}));
       return;
     }
-    msgs.forEach((m, idx) => {
-      if (m.role === 'system') {
-        box.append(el('div', {className: 'h-sys', textContent: m.text}));
-        return;
+    const card = el('div', {className: `h-msg ${m.role}`});
+    const who = m.role === 'user' ? user : name;
+    card.append(el('div', {className: 'h-meta'}, el('span', {textContent: who}), m.ts ? el('span', {textContent: ago(m.ts)}) : null));
+    if (m.text) card.append(el('div', {textContent: m.text}));
+    if (m.tools && m.tools.length) {
+      const tkey = `${name}:${idx}:${m.ts || ''}`;
+      const det = el('details', {className: 'h-tools', open: openHistoryTools.has(tkey)});
+      det.addEventListener('toggle', () => {
+        if (det.open) openHistoryTools.add(tkey); else openHistoryTools.delete(tkey);
+      });
+      det.append(el('summary', {textContent: `ツール呼び出し (${m.tools.length}件)`}));
+      const ul = el('ul');
+      for (const t of m.tools) {
+        ul.append(el('li', {}, el('code', {textContent: t.name}), t.summary ? ` ${t.summary}` : ''));
       }
-      const card = el('div', {className: `h-msg ${m.role}`});
-      const who = m.role === 'user' ? 'YOU' : agent.name;
-      card.append(el('div', {className: 'h-meta'}, el('span', {textContent: who}), m.ts ? el('span', {textContent: ago(m.ts)}) : null));
-      if (m.text) card.append(el('div', {textContent: m.text}));
-      if (m.tools && m.tools.length) {
-        const tkey = `${agent.name}:${idx}:${m.ts || ''}`;
-        const det = el('details', {className: 'h-tools', open: openHistoryTools.has(tkey)});
-        det.addEventListener('toggle', () => {
-          if (det.open) openHistoryTools.add(tkey); else openHistoryTools.delete(tkey);
-        });
-        det.append(el('summary', {textContent: `ツール呼び出し (${m.tools.length}件)`}));
-        const ul = el('ul');
-        for (const t of m.tools) {
-          ul.append(el('li', {}, el('code', {textContent: t.name}), t.summary ? ` ${t.summary}` : ''));
-        }
-        det.append(ul);
-        card.append(det);
-      }
-      box.append(card);
-    });
-    if (atBottom || force) box.scrollTop = box.scrollHeight;
-    else box.scrollTop = prevScrollTop;
-  } catch (_) {}
+      det.append(ul);
+      card.append(det);
+    }
+    box.append(card);
+  });
+  if (atBottom || force) box.scrollTop = box.scrollHeight;
+  else box.scrollTop = prevScrollTop;
+}
+
+// Agents on paired PCs ----------------------------------------------------
+// This host asks the other PC for the one on stage; that PC decides whether to answer.
+
+const REMOTE_EVERY = 3000;
+let remoteMode = 'history';  // 'history' | 'terminal': that PC's screen as text.
+let remoteView = null;       // {name, data, problem}
+let remoteAsking = null;     // The view being asked for.
+
+/** Why there is nothing, or nothing new, to see: what to say, and a command that helps. */
+function remoteProblem(problem, peer) {
+  switch (problem) {
+    case 'no_access': return [`${peer} が、この PC に会話と画面を見ることを許可していません。許可するには、${peer} で次を実行します。注意書きが出るので、読んでから決めてください。`,
+      `python hub\\cli.py peer access ${state.node || '<この PC の名前>'} full`];
+    case 'no_such_agent': return [`${peer} の一覧に、このエージェントはもういません。`];
+    case 'not_paired': return [`${peer} は、この PC とペアになっていません。`];
+    case 'outdated': return [`${peer} の PC の更新が必要です。ORRERY を更新して host を再起動すると見られます。メールは今までどおり使えます。`];
+    case 'offline': return [`${peer} に接続できません。電源とネットワークを確認してください。`];
+    case 'untrusted': return [`${peer} が、この PC との接続を受け付けません。${peer} の host が再起動中でなければ、この PC で次を実行して原因を確認してください。`,
+      'python hub\\cli.py peer status'];
+    case 'failed': return [`${peer} から読み込めませんでした。自動でもう一度試します。`];
+    // Not an answer of the view: this page is newer than its host, or the host is gone.
+    default: return ['この PC の host から読み込めませんでした。ORRERY を更新したあとなら、この PC の host を再起動してください。'];
+  }
+}
+
+function renderRemoteStage(remote, canHistory) {
+  if (!remoteView || !same(remoteView.name, remote.name)) {
+    remoteView = {name: remote.name, data: null, problem: ''};
+    askRemote();
+  }
+  const {data, problem} = remoteView;
+  const history = canHistory && remoteMode === 'history';
+  $('mode-term').classList.toggle('on', !history);
+  $('mode-history').classList.toggle('on', history);
+  $('terminals').hidden = true;
+  $('history-view').hidden = !history;
+  $('remote-screen').hidden = history;
+  const activity = data && (data.status === 'running' ? data.activity : data.status);
+  $('stage-meta').textContent = [programLabel(remote.program),
+    activity && (activity === 'attention' ? `${remote.peer} で判断を待っています` : ACTIVITY[activity] || activity),
+    '閲覧のみ'].filter(Boolean).join(' · ');
+
+  const note = $('remote-note');
+  const [text, command] = problem ? remoteProblem(problem, remote.peer) : [''];
+  const shown = text + (problem && data ? '（下は、最後に読み込めた内容です）' : '');
+  note.hidden = !problem;
+  if (note.dataset.shown !== shown + command) {  // Leave a selection in it alone.
+    note.dataset.shown = shown + command;
+    note.replaceChildren(shown, ...(command ? [el('br'), el('code', {textContent: command})] : []));
+  }
+  if (!data) {
+    historySig = '';
+    $('history-view').replaceChildren(el('p', {className: 'h-empty', textContent: problem ? '表示できる内容がありません。' : '読み込んでいます…'}));
+    $('remote-screen').textContent = problem ? '' : '読み込んでいます…';
+    return;
+  }
+  if (history) renderHistory(remote.name, 'USER', data.messages, false);
+  const screen = data.rows.join('\n').trimEnd() || '（画面には何も表示されていません）';
+  if ($('remote-screen').textContent !== screen) $('remote-screen').textContent = screen;
+}
+
+async function askRemote() {
+  const view = remoteView;
+  if (!view || remoteAsking === view || document.hidden) return;
+  remoteAsking = view;
+  try {
+    view.data = await api('GET', `/api/remote/${encodeURIComponent(view.name)}/view`);
+    view.problem = '';
+  } catch (error) {
+    view.problem = error.message || 'host';
+    // No longer ours to see. After other problems, what was seen last stays.
+    if (['no_access', 'no_such_agent', 'not_paired'].includes(view.problem)) view.data = null;
+  } finally {
+    if (remoteAsking === view) remoteAsking = null;
+  }
+  if (remoteView === view) renderStage();
 }
 
 function select(name) {
@@ -654,14 +751,18 @@ const graph = OrreryGraph.createModel();
 const miniGraph = OrreryGraph.createView($('orrery'), graph, {onPick: pickInGraph});
 const planetarium = OrreryGraph.createView($('planetarium-graph'), graph, {large: true, onPick: pickInGraph});
 
-function pickRemote(name) { mailFilter = name; refreshMail().catch(() => {}); }
+function pickRemote(name) {
+  mailFilter = name;
+  select(name);
+  refreshMail().catch(() => {});
+}
 
-/** Narrow the mail to the agent, and show it if it runs here. */
+/** Narrow the mail to the agent, and put it on stage. */
 function pickInGraph(agent) {
   if (!agent) return;
   mailFilter = agent.name;
   $('planetarium').close();
-  if (agentNamed(agent.name)) select(agent.name);
+  if (agentNamed(agent.name) || remoteAgents().some((a) => same(a.name, agent.name))) select(agent.name);
   refreshMail().catch(() => {});
 }
 
@@ -704,7 +805,7 @@ async function refresh() {
   } else {
     showNotice('');
   }
-  if (selected && !current()) selected = null;
+  if (selected && !current() && !currentRemote()) selected = null;
   if (!selected && state.agents.length) selected = state.agents[0].name;
   launcher.update(state);
   renderSummary();
@@ -755,20 +856,26 @@ async function act(path, body) {
 }
 
 $('mode-term').addEventListener('click', () => {
-  stageMode = 'terminal';
+  if (currentRemote()) remoteMode = 'terminal'; else stageMode = 'terminal';
   renderStage();
   const view = currentView();
   if (view) requestAnimationFrame(() => fitView(view));
 });
 $('mode-history').addEventListener('click', () => {
-  stageMode = 'history';
   historySig = '';
+  if (currentRemote()) {
+    remoteMode = 'history';
+    renderStage();
+    $('history-view').scrollTop = $('history-view').scrollHeight;
+    return;
+  }
+  stageMode = 'history';
   renderStage();
   refreshHistory(true);
 });
 
 $('btn-copy-name').addEventListener('click', async () => {
-  const agent = current();
+  const agent = current() || currentRemote();
   if (!agent) return;
   if (await copyText(agent.name)) flashCopied($('btn-copy-name'));
 });
@@ -852,3 +959,5 @@ tick();
 setInterval(tick, 1000);
 refresh();
 setInterval(refresh, 2000);
+setInterval(askRemote, REMOTE_EVERY);
+document.addEventListener('visibilitychange', askRemote);

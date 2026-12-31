@@ -34,6 +34,7 @@
   <section class="pane stage">
     <div class="head" id="stage-head">
       <span id="stage-title" class="title">—</span>
+      <span id="stage-peer" class="tag remote" hidden></span>
       <button type="button" id="btn-copy-name" class="copy-btn" title="エージェント名をコピー" aria-label="エージェント名をコピー" hidden></button>
       <span id="stage-meta" class="meta"></span>
       <div class="spacer"></div>
@@ -46,9 +47,11 @@
       <button id="btn-stop" class="btn" hidden>STOP AGENT</button>
       <button id="btn-remove" class="btn danger" hidden>REMOVE</button>
     </div>
+    <div id="remote-note" class="remote-note" role="status" hidden></div>
     <div class="term-frame">
       <div id="terminals" class="terminals"></div>
       <div id="history-view" class="history-view" hidden></div>
+      <pre id="remote-screen" class="remote-screen" tabindex="0" aria-label="別の PC のエージェントの画面" hidden></pre>
     </div>
     <form id="composer" class="composer" hidden>
       <div class="who">
