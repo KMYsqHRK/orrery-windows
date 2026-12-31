@@ -483,8 +483,14 @@ async def history(request):
 
 async def view_for_peer(manager, name: str) -> dict:
     """What a paired PC with full access sees of an agent; KeyError if it is not in the roster."""
-    talk = await conversation(manager.get(name), VIEW_MESSAGES)
-    session = manager.session(name)  # After the reading, so that the screen is the newest.
+    agent = manager.get(name)
+    talk = await conversation(agent, VIEW_MESSAGES)
+    if manager.get(name) is not agent:  # Another one has taken the name meanwhile.
+        raise KeyError(name)
+    # Not manager.session(), which makes one: looking must not change anything here.
+    session = manager.sessions.get(agent.name.lower())
+    if session is None:
+        return dict(talk, rows=[], status="stopped", activity="stopped")
     return dict(talk, rows=session.screen_rows(), status=session.status, activity=session.activity)
 
 

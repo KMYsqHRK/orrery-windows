@@ -922,6 +922,21 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(any("READY" in row for row in view["rows"]))
                 self.assertEqual(read.call_args.kwargs["limit"], 120)
                 self.assertNotIn(str(pcs[1].state), json.dumps(view))  # No paths.
+                # Looking at an agent that never ran leaves no trace.
+                apps[1][MANAGER].create("carol", "claude", str(pcs[1].state))
+                before = apps[1][MANAGER].snapshot()
+                view = await pcs[0].client(pcs[1]).request("GET", "/api/peer/agents/carol/view")
+                self.assertEqual((view["rows"], view["status"], view["activity"]), ([], "stopped", "stopped"))
+                self.assertEqual(apps[1][MANAGER].snapshot(), before)
+                self.assertNotIn("carol", apps[1][MANAGER].sessions)
+
+                async def replaced(agent, limit):  # Removed and made anew while it was read.
+                    apps[1][MANAGER].remove("carol")
+                    apps[1][MANAGER].create("carol", "claude", str(pcs[1].state))
+                    return dict(supported=True, messages=talk)
+
+                with mock.patch("host.server.conversation", replaced), self.assertRaisesRegex(Refused, "no_such"):
+                    await pcs[0].client(pcs[1]).request("GET", "/api/peer/agents/carol/view")
                 session.hook("Stop")  # The stand-in has no prompt of its own to show it is idle.
                 # As the agent's MCP server does: another connection to the same file.
                 pcs[0].hub.send("alice", "bob@pc2", "wake up", "b")
