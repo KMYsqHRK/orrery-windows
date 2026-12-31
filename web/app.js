@@ -362,6 +362,8 @@ function renderStage() {
     return;
   }
   for (const id of ['remote-ask', 'remote-composer', 'remote-result']) $(id).hidden = true;
+  remoteAsked = $('remote-ask-text').textContent = '';
+  $('remote-ask-keys').replaceChildren();
   $('remote-note').hidden = $('remote-screen').hidden = true;
   remoteView = null;  // Nothing of it is kept once another agent is on stage.
   $('remote-screen').textContent = '';
@@ -518,7 +520,7 @@ function remoteDraft(name) {
 function renderRemoteControls(remote) {
   const {data} = remoteView;
   const operable = Boolean(data && data.operable && data.status === 'running');
-  const asking = operable && Boolean(data.question);
+  const asking = operable && Boolean(data.question && data.seen);
   const composer = $('remote-composer'), prompt = $('remote-prompt');
   composer.hidden = !operable || asking;
   if (remoteDraftOf !== remote.name) {
@@ -557,7 +559,7 @@ function renderQuestion(remote, {question, seen}) {
 }
 
 /** What became of an operation that did not simply go through. */
-function operationProblem(problem, peer) {
+function operationProblem(problem, peer, kind) {
   switch (problem) {
     case 'needs_answer': return 'Not sent: the agent is asking something. Answer that first.';
     case 'not_entered': return 'A question came up while your prompt was being typed there, so Enter was not pressed. The text may still be in its prompt box: look at SCREEN before you send it again.';
@@ -567,7 +569,7 @@ function operationProblem(problem, peer) {
     case 'bad_request': return 'Not done: this cannot be sent.';
     case 'no_access': case 'no_such_agent': case 'not_paired': case 'outdated': case 'offline': case 'untrusted':
       return `Not done. ${remoteProblem(problem, peer).join(' ')}`;
-    default: return `No answer came back, so it is not known whether ${peer} did this. Look at the conversation or SCREEN first. If you send the same text again, ${peer} recognizes it and does not run it twice.`;
+    default: return `No answer came back, so it is not known whether ${peer} did this. Look at the conversation or SCREEN first.${kind === 'submit' ? ` If you send the same text again, ${peer} recognizes it and does not run it twice.` : ''}`;
   }
 }
 const NOT_DONE = new Set(['needs_answer', 'not_entered', 'no_question', 'changed', 'not_running', 'bad_request', 'no_access',
@@ -584,7 +586,7 @@ async function operate(remote, operation) {
     await api('POST', `/api/remote/${encodeURIComponent(remote.name)}/act`, {id: operationId(), ...operation});
   } catch (error) {
     problem = NOT_DONE.has(error.message) ? error.message : 'unknown';
-    remoteResult = {name: remote.name, text: operationProblem(problem, remote.peer)};
+    remoteResult = {name: remote.name, text: operationProblem(problem, remote.peer, operation.kind)};
   }
   await new Promise((resolve) => setTimeout(resolve, 300));  // The CLI there draws what came of it.
   if (remoteView && same(remoteView.name, remote.name)) await askRemote(true);
@@ -650,7 +652,10 @@ async function askRemote(anew = false) {
 }
 
 function select(name) {
-  if (!same(name, selected)) hideNote();  // The note was about the other agent.
+  if (!same(name, selected)) {  // These were about the other agent.
+    hideNote();
+    remoteResult = null;
+  }
   selected = name;
   localStorage.setItem('orrery-win.selected', name);
   renderRoster();
