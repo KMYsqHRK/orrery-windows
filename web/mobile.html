@@ -51,6 +51,9 @@
       </div>
     </div>
 
+    <div id="m-remote-bar" class="m-remote-bar" hidden></div>
+    <div id="m-remote-note" class="m-remote-note" hidden></div>
+
     <div class="m-stage-wrap">
       <div id="m-history" class="m-history"></div>
       <pre id="m-screen" class="m-screen" hidden></pre>
@@ -76,6 +79,20 @@
         <button type="button" class="m-qbtn danger" data-input="&#27;">Esc</button>
       </div>
     </div>
+
+    <div id="m-remote-result" class="m-remote-note" role="status" hidden></div>
+    <div id="m-remote-ask" class="m-quick" hidden>
+      <span id="m-remote-ask-title" class="m-quick-label"></span>
+      <pre id="m-remote-ask-text" class="m-attn-text" tabindex="0"></pre>
+      <div id="m-remote-ask-keys" class="m-quick-row"></div>
+      <span class="m-remote-hint">One key at a time. If a number only selects, ⏎ confirms.</span>
+    </div>
+    <form id="m-remote-composer" class="m-composer remote" hidden>
+      <span id="m-remote-to" class="m-remote-to"></span>
+      <textarea id="m-remote-prompt" rows="1" aria-labelledby="m-remote-to"></textarea>
+      <button type="button" id="m-remote-stop" class="m-btn danger" title="Interrupt (Esc)" aria-label="Interrupt">■</button>
+      <button type="submit" id="m-remote-send" class="m-btn accent" title="Send (Ctrl+Enter)">Send</button>
+    </form>
 
     <form id="m-composer" class="m-composer">
       <textarea id="m-prompt" rows="1" placeholder="Write a prompt…"></textarea>
@@ -122,6 +139,7 @@
 
 <script src="/web/graph.js"></script>
 <script src="/web/launcher.js"></script>
+<script src="/web/remote.js"></script>
 <script src="/web/mobile.js"></script>
 </body>
 </html>

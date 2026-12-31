@@ -13,12 +13,12 @@
 - **メール・ホワイトボード（hub）**：SQLite と MCP サーバー（`orrery-hub`）により、エージェント同士がメッセージ送信・受信箱確認・スレッド閲覧・ホワイトボード共有を行えます。
 - **自動起床**：未読メールが届くと、待機中の宛先エージェントに通知を送って自動で対応を促します。
 - **別の PC とのメール（任意）**：別の Windows PC で動く ORRERY とつなぐと、エージェントが `bob@pc2` のような宛先で PC をまたいでメールをやり取りできます。相手の PC が許可していれば、その会話と画面を見て、指示や承認もできます（[設定方法](#別の-pc-とつなぐ任意)）。
-- **可視化**：関係図と Planetarium で、エージェントの状態・確認待ち・メールの流れを一覧できます。エージェントは PC ごとに色分けした雲に集まり、つまんで動かしたり、Planetarium を拡大・縮小したりできます。スマホでは下のメニューの「PLANET」から開けます。
+- **可視化**：関係図と Planetarium で、エージェントの動きが一目で分かります。
 
 <p>
-  <img src="docs/images/desktop.png" alt="デスクトップ画面" height="260">
-  <img src="docs/images/mobile-chat.png" alt="モバイル画面（会話履歴）" height="260">
-  <img src="docs/images/mobile-mail.png" alt="モバイル画面（メール一覧）" height="260">
+  <img src="docs/images/v1.9.0/desktop-remote.png" alt="デスクトップ画面（別の PC のエージェントの会話）" height="260">
+  <img src="docs/images/v1.9.0/mobile-remote-chat.png" alt="モバイル画面（別の PC のエージェントの会話）" height="260">
+  <img src="docs/images/v1.9.0/mobile-planet.png" alt="モバイル画面（Planetarium）" height="260">
 </p>
 
 ### 対応エージェント（現状）
@@ -108,7 +108,8 @@ python hub\cli.py peer access pc2 full
 - **見ていた質問が変わっていたら**、回答は送られません。届いたか分からないときは、その旨を表示します。自動では送り直しません。
 - **操作の記録**：操作された側の PC で `python hub\cli.py peer log` を実行すると、いつ、どの PC が、何をしたかを見られます。指示と質問の文面も、その PC の `%LOCALAPPDATA%\orrery-win\peer_operations.jsonl` に残ります。
 - 閲覧には両方の PC が 1.6.0 以降、操作には 1.7.0 以降、相手の PC の中だけのメールを図に出すには 1.8.0 以降である必要があります。片方が古くても、メールは今までどおり使えます。
-- OpenCode は会話の表示に対応していないため、画面の文字だけが見えます。スマホの画面では、別の PC のエージェントの閲覧と操作はまだできません。
+- OpenCode は会話の表示に対応していないため、画面の文字だけが見えます。
+- **スマホの画面**でも、同じように閲覧と操作ができます。スマホがつながるのはこの PC だけで、相手の PC へはこの PC の host が中継します。そのため、**この PC の画面を開ける人は、`full` を許可してくれた相手の PC も操作できます**。
 
 ## 依存
 
@@ -127,7 +128,7 @@ python hub\cli.py peer access pc2 full
 python -m pytest tests -q
 ```
 
-## 本家への感謝・ライセンス
+## 本家への謝辞・ライセンス
 
 このプロジェクトは [ORRERY](https://github.com/gyroid-eth/orrery) をもとにしており、UI デザインと各種アセットを本家から借り、関係図と Planetarium も本家のアイデアをもとに作っています。素晴らしいプロジェクトを作ってくださった本家作者の gyroid 氏に深く感謝します。
 
