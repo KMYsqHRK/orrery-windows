@@ -930,6 +930,76 @@ class RemoteAccessTest(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_careful_input_heeds_the_question_on_the_screen(self):
+        from unittest import mock
+        from host import sessions as sess_mod
+
+        async def run():
+            session = sess_mod.Session("s1", asyncio.get_running_loop(), "claude")
+            written, ask = [], "\x1b[2J\x1b[HDo you want to proceed?\r\n\u276f 1. Yes\r\n  2. No"
+            session.proc = mock.Mock(write=written.append)
+
+            async def answer(key, seen):
+                asked = session.question()[0]
+                problem, question = await session.answer(key, seen)
+                self.assertEqual(question, asked)  # What goes on record.
+                return problem
+
+            self.assertEqual(await session.submit(None, "hi", careful=True), "not_running")
+            self.assertEqual(session.question(), ("", ""))
+            self.assertEqual(await answer("1", "x"), "not_running")
+            session.status = "running"
+            self.assertEqual(await answer("1", "x"), "no_question")
+            self.assertEqual(written, [])
+            with mock.patch.object(sess_mod, "ENTER_DELAY", 0.05):
+                self.assertIsNone(await session.submit(None, "hi", careful=True))
+                self.assertEqual(written, ["hi", "\r"])
+                # The question comes up after the text and before its Enter.
+                written.clear()
+                late = asyncio.create_task(session.submit(None, "hi", careful=True))
+                while not written:
+                    await asyncio.sleep(0.01)
+                session.stream.feed(ask)
+                self.assertEqual(await late, "not_entered")
+                self.assertEqual(written, ["hi"])
+                self.assertFalse(session.injecting)
+                written.clear()
+                self.assertGreater(session.last_input, 0)
+                self.assertEqual(await session.submit(None, "hi", careful=True), "needs_answer")
+                session.stream.feed("\x1b[2J")  # Being redrawn: no question for a moment.
+                drawn = asyncio.create_task(session.submit(None, "hi", careful=True))
+                await asyncio.sleep(0.01)
+                session.stream.feed(ask)
+                self.assertEqual(await drawn, "needs_answer")
+                self.assertEqual(written, [])
+                text, seen = session.question()
+                self.assertIn("proceed?", text)
+                session.activity = "busy"  # Old by a second: the screen counts.
+                self.assertEqual(await answer("1", "x"), "changed")
+                self.assertEqual(session.question()[1], seen)
+                session.write("\x1b[5;1R")  # A terminal's own answer is no one typing.
+                written.clear()
+                self.assertIsNone(await answer("\x1b[B", seen))
+                self.assertEqual(await answer("1", seen), "changed")  # Even if it looks the same.
+                self.assertEqual(await answer("1", session.question()[1]), None)
+                self.assertEqual(written, ["\x1b[B", "1"])
+                seen = session.question()[1]
+                session.stream.feed(ask.replace("proceed", "delete it"))
+                self.assertEqual(await answer("1", seen), "changed")
+                seen = session.question()[1]
+                session.write("\x1b[B")  # Someone there moves the selection, and it is not drawn yet.
+                self.assertEqual(await answer("\r", seen), "changed")
+                seen = session.question()[1]
+                written.pop()
+                session.write("2")  # Or answers first.
+                self.assertEqual(await answer("1", seen), "changed")
+                self.assertEqual(written, ["\x1b[B", "1", "2"])
+                written[:] = ["1"]
+                await session.submit(None, "hi")  # In front of the terminal nothing changes.
+                self.assertEqual(written, ["1", "hi", "\r"])
+
+        asyncio.run(run())
+
     def test_submit_and_type_notice_do_not_interleave(self):
         import types
         from host import sessions as sess_mod

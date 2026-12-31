@@ -30,8 +30,8 @@ try:
     import aiohttp
     import cryptography  # noqa: F401
     from aiohttp import web
-    from host import peers, programs
-    from host.peer_link import MAX_VIEW, Busy, Client, NotTrusted, NoView, PeerLink, Refused, Unreachable, fit
+    from host import operations, peers, programs
+    from host.peer_link import MAX_VIEW, Busy, Client, NotDone, NotTrusted, NoView, PeerLink, operation, Refused, Unreachable, fit
 except ImportError:  # pragma: no cover
     peers = None
 
@@ -49,6 +49,10 @@ def mail(**changes) -> dict:
     return {"uid": str(uuid.uuid4()), "thread_uid": str(uuid.uuid4()), "from": "alice", "to": ["bob"],
             "others": [], "subject": "hi", "body": "text", "importance": "normal",
             "ts": "2026-12-30T00:00:00.000Z", **changes}
+
+
+def prompt(**changes) -> dict:
+    return {"id": str(uuid.uuid4()), "kind": "submit", "text": "hello", **changes}
 
 
 class PeerHubTest(unittest.TestCase):
@@ -258,6 +262,7 @@ class Pc:
         self.state, self.label, self.port = root / label, label, free_port()
         self.hub = Hub(self.state / "hub.db")
         self.link = self.task = None
+        self.done: list[dict] = []  # What other PCs had done here.
 
     @contextlib.contextmanager
     def here(self):
@@ -281,11 +286,17 @@ class Pc:
         if name.lower() != "alice":
             raise KeyError(name)
         return dict(supported=True, messages=[dict(role="user", text="hello")], rows=["$ "],
-                    status="running", activity="idle")
+                    status="running", activity="idle", operable=True, question="", seen="")
+
+    async def act(self, label: str, asked: dict) -> str | None:
+        if asked["name"] != "alice":
+            raise KeyError(asked["name"])
+        self.done.append(asked)
+        return None
 
     def start(self) -> None:
         with self.here():
-            self.link = PeerLink(self.hub, view_here=self.view, tick=0.05, roster=0.5, first_delay=0.1, max_delay=0.3, reopen=0.2)
+            self.link = PeerLink(self.hub, view_here=self.view, act_here=self.act, tick=0.05, roster=0.5, first_delay=0.1, max_delay=0.3, reopen=0.2)
         self.task = asyncio.get_running_loop().create_task(self.link.run())
 
     async def stop(self) -> None:
@@ -637,6 +648,9 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
         view = await self.two.link.view("alice@PC1")
         self.assertEqual(view, dict(await self.one.view("alice"),
                                     messages=[dict(role="user", text="hello", ts="", tools=[])]))
+        old = {name: value for name, value in view.items() if name not in ("operable", "question", "seen")}
+        with mock.patch.object(Client, "request", return_value=dict(old, protocol=1)):  # 1.6.0
+            self.assertEqual(await self.two.link.view("alice@pc1"), dict(old, operable=False, question="", seen=""))
         self.assertEqual(await problem("nobody@pc1"), "no_such_agent")
         for address in ("..@pc1", "a/b@pc1", "a?b@pc1", "@pc1"):
             self.assertEqual(await problem(address), "no_such_agent", address)
@@ -674,6 +688,105 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
         self.one.start()
         await until(lambda: self.one.link.runner)
         self.assertEqual(await problem(), "untrusted")
+
+    async def full(self):
+        """Both run, and pc2 has full access on pc1."""
+        await self.connect()
+        self.one.allow("pc2", "full")
+        await until(lambda: self.one.link.config.peers["pc2"].access == "full" and self.one.link.runner)
+
+    async def refusal(self, address="alice@pc1", **asked) -> str:
+        with self.assertRaises(NotDone) as caught:
+            await self.two.link.act(address, prompt(**asked))
+        return str(caught.exception)
+
+    async def test_operating_needs_full_access(self):
+        await self.connect()
+        self.assertEqual(await self.refusal(), "no_access")
+        self.assertEqual(await self.refusal("nobody@pc1"), "no_access")
+        self.one.allow("pc2", "full")
+        await until(lambda: self.one.link.config.peers["pc2"].access == "full" and self.one.link.runner)
+        await self.two.link.act("Alice@pc1", prompt())
+        self.assertEqual([(d["kind"], d["text"], d["name"]) for d in self.one.done], [("submit", "hello", "alice")])
+        self.assertEqual(await self.refusal("nobody@pc1"), "no_such_agent")
+        self.assertEqual(await self.refusal("alice@pc9"), "not_paired")
+        self.assertEqual(await self.refusal("a/b@pc1"), "no_such_agent")
+        self.assertEqual(await self.refusal(id="x"), "bad_request")
+        with mock.patch("host.peer_link.PROTOCOL", 2):
+            newer = self.two.client(self.one).request("POST", "/api/peer/agents/alice/act", dict(prompt(), protocol=1))
+            with self.assertRaisesRegex(Refused, "outdated"):
+                await newer
+        self.one.link.reload = mock.AsyncMock()  # Taken back: at once, not when the host takes it up.
+        self.one.allow("pc2", "mail")
+        self.assertEqual(await self.refusal(), "no_access")
+        self.assertEqual(len(self.one.done), 1)
+
+    async def test_an_operation_is_done_once(self):
+        await self.full()
+        first = prompt()
+        await self.two.link.act("alice@pc1", first)
+        await self.two.link.act("alice@pc1", first)
+        self.assertEqual(len(self.one.done), 1)
+        self.assertEqual(await self.refusal(id=first["id"], text="another"), "bad_request")
+        # Again while it is still being done, or after the caller gave up on it.
+        go, begun = asyncio.Event(), []
+
+        async def slow(label, asked):
+            begun.append(asked)
+            await go.wait()
+            return "needs_answer"
+
+        second = prompt()
+        with mock.patch.object(self.one.link, "act_here", slow):
+            gone = asyncio.create_task(self.two.link.act("alice@pc1", second))
+            await until(lambda: begun)
+            gone.cancel()
+            again = asyncio.create_task(self.refusal(**second))
+            await asyncio.sleep(0.2)
+            go.set()
+            self.assertEqual(await again, "needs_answer")
+        self.assertEqual(await self.refusal(**second), "needs_answer")
+        self.assertEqual(len(begun), 1)
+        with mock.patch("host.peer_link.MAX_REMEMBERED", 2):
+            for _ in range(5):
+                await self.two.link.act("alice@pc1", prompt())
+        self.assertLessEqual(len(self.one.link.operations), 3)
+
+    async def test_whether_it_may_have_been_done(self):
+        await self.full()
+        with mock.patch.object(self.one.link, "act_here", side_effect=RuntimeError):
+            self.assertEqual(await self.refusal(), "unknown")
+        real = self.one.act
+
+        async def hangs_up(label, asked):  # Done, but the answer is lost.
+            await real(label, asked)
+            for connection in list(self.one.link.runner.server.connections):
+                connection.transport.abort()
+            await asyncio.sleep(0.1)
+
+        with mock.patch.object(self.one.link, "act_here", hangs_up):
+            self.assertEqual(await self.refusal(), "unknown")
+        self.assertEqual(len(self.one.done), 1)  # And it was not sent again.
+        with mock.patch("host.peer_link.TIMEOUT", aiohttp.ClientTimeout(total=0.3)), \
+                mock.patch.object(self.one.link, "act_here", lambda *_: asyncio.sleep(1)):
+            self.assertEqual(await self.refusal(), "unknown")
+        await self.one.stop()
+        with mock.patch.object(PeerLink, "post_act", side_effect=web.HTTPNotFound):  # 1.6.0
+            self.one.start()
+            await until(lambda: self.one.link.runner)
+            self.assertEqual(await self.refusal(), "outdated")
+        await self.one.stop()
+        self.assertEqual(await self.refusal(), "offline")
+
+    def test_what_may_be_asked_for(self):
+        self.assertEqual(operation(prompt(text="a\r\nb\x1b[201~\r\x03\tc\x9b"))["text"], "a\nb[201~\n\tc")
+        for key in ("1", "y", "\r", "\x1b", "\x1b[A"):
+            self.assertEqual(operation(prompt(kind="answer", key=key, seen="s"))["key"], key)
+        self.assertEqual(set(operation(prompt(kind="interrupt", more="x"))), {"id", "kind"})
+        for bad in (None, [], {}, prompt(id=5), prompt(id="short"), prompt(id="x" * 16 + "\n"), prompt(kind="exit"),
+                    prompt(text=" \x1b"), prompt(text=5), prompt(text="x" * 65537), prompt(kind="answer", key="1"), prompt(kind="answer", key="1", seen=""),
+                    *(prompt(kind="answer", key=key, seen="s") for key in ("1\r", "", "x", "\x03", "\x1b[Z", "\x1b[A\r", 1))):
+            self.assertIsNone(operation(bad), bad)
 
     async def test_view_is_for_the_certificate_with_access(self):
         self.one.join(self.three.pair())
@@ -851,6 +964,38 @@ class PairingTest(unittest.TestCase):
         self.cli("pc1", "access", "pc3", "mail", code=1)
         self.cli("pc1", "access", "pc2", "all", code=2)
 
+    def test_log_of_operations(self):
+        self.assertIn("No paired PC", self.cli("pc1", "log"))
+        path = self.root / "pc1" / "peer_operations.jsonl"
+        with mock.patch.object(operations, "MAX_FILE", 300):
+            for i in range(5):
+                operations.record(path, "pc2", dict(name="alice", kind="submit", text=f"no {i}\nあ"), "", "done")
+        operations.record(path, "pc2", dict(name="alice", kind="submit", text="x" * 5000), "", "needs_answer")
+        with path.open("a", encoding="utf-8") as file:
+            file.write('{"cut o\n')
+        operations.record(path, "pc2", dict(name="alice", kind="answer", key="\r"), "Delete it?\n> 1. Yes", "done")
+        self.assertLess(len(path.read_text(encoding="utf-8")), 6000)
+        said = self.cli("pc1", "log", "-n", "3")
+        self.assertIn("pc2 -> alice  answer Enter: done\n    ? Delete it?\n    ? > 1. Yes", said.replace("\r\n", "\n"))
+        self.assertIn("(5000 characters)", said)
+        self.assertIn("no 4", said)
+        self.assertNotIn("no 3", said)
+        # A record must not move the cursor, change colours or ring.
+        with path.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(dict(peer="p\x1b[2J", agent=None, kind="answer", key="\x1b[Z", result="done\x9b1m",
+                                       question="a\x1b]0;title\x07b\n\rc", text=None)) + "\n")
+        said = self.cli("pc1", "log", "-n", "1").replace("\r\n", "\n")
+        self.assertEqual(said, "?  p[2J ->   answer [Z: done1m\n    ? a]0;titleb\n    ? \n    ? c\n")
+        self.assertEqual(operations.recent(path, 0), [])
+        with (mock.patch.object(operations, "MAX_FILE", 10),
+              mock.patch.object(operations.os, "replace", side_effect=PermissionError)):  # Being read.
+            operations.record(path, "pc2", dict(name="alice", kind="interrupt"), "", "done")
+        self.assertEqual(operations.recent(path, 1)[0]["kind"], "interrupt")
+        # Not being able to write it down must not break the host.
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            operations.record(self.root, "pc2", dict(name="alice", kind="interrupt"), "", "done")
+        self.assertIn("not recorded", err.getvalue())
+
     def test_unclear_access_is_mail_only(self):
         path = self.paired()
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -909,7 +1054,7 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_mail_wakes_an_agent_on_the_other_host(self):
         from host import portraits
-        from host.server import MANAGER, make_app
+        from host.server import MANAGER, SETTINGS, make_app
 
         def builder(program, name, **kwargs):
             return programs.Launch(argv=[sys.executable, "-u", "-c", ECHO], env=dict(os.environ))
@@ -977,12 +1122,32 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(any("READY" in row for row in view["rows"]))
                 self.assertEqual(read.call_args.kwargs["limit"], 120)
                 self.assertNotIn(str(pcs[1].state), json.dumps(view))  # No paths.
+                async with aiohttp.ClientSession(headers={"X-Orrery": "1"}) as http:
+                    act = bases[0] + "/api/remote/bob%40pc2/act"
+                    async with http.post(act, json=prompt(text="from afar")) as answer:
+                        self.assertEqual(await answer.json(), dict(ok=True))
+                    await until(lambda: any("GOT FROM AFAR" in row for row in session.screen_rows()))
+                    async with http.post(act, json=prompt(kind="answer", key="1", seen="s")) as answer:
+                        self.assertEqual((answer.status, await answer.json()), (502, dict(error="no_question")))
+                    async with http.post(act, json=prompt(), headers={"X-Orrery": "0"}) as answer:
+                        self.assertEqual(answer.status, 403)
+                    # pc2 has it on record; pc1, which asked, has not.
+                    self.assertEqual([(row["peer"], row["agent"], row["kind"], row["result"], row.get("text"))
+                                      for row in operations.recent(pcs[1].state / "peer_operations.jsonl", 9)],
+                                     [("pc1", "bob", "submit", "done", "from afar"),
+                                      ("pc1", "bob", "answer", "no_question", None)])
+                    self.assertFalse((pcs[0].state / "peer_operations.jsonl").exists())
+                    # The other way pc2 has given nothing.
+                    async with http.post(bases[1] + "/api/remote/alice%40pc1/act", json=prompt()) as answer:
+                        self.assertEqual((await answer.json())["error"], "no_access")
                 # Looking at an agent that never ran leaves no trace.
                 apps[1][MANAGER].create("carol", "claude", str(pcs[1].state))
                 before = apps[1][MANAGER].snapshot()
                 view = await pcs[0].client(pcs[1]).request("GET", "/api/peer/agents/carol/view")
                 self.assertEqual((view["rows"], view["status"], view["activity"]), ([], "stopped", "stopped"))
                 self.assertEqual(apps[1][MANAGER].snapshot(), before)
+                with self.assertRaisesRegex(NotDone, "not_running"):
+                    await apps[0][SETTINGS]["link"].act("carol@pc2", prompt())
                 self.assertNotIn("carol", apps[1][MANAGER].sessions)
 
                 async def replaced(agent, limit):  # Removed and made anew while it was read.

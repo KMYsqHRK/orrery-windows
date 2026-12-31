@@ -53,6 +53,24 @@
       <div id="history-view" class="history-view" hidden></div>
       <pre id="remote-screen" class="remote-screen" tabindex="0" aria-label="Screen of the agent on the other PC" hidden></pre>
     </div>
+    <div id="remote-result" class="remote-note result" role="status" hidden></div>
+    <section id="remote-ask" class="remote-ask" aria-label="Question of the agent on the other PC" hidden>
+      <div id="remote-ask-title" class="ask-title"></div>
+      <pre id="remote-ask-text" tabindex="0"></pre>
+      <div class="ask-row"><span id="remote-ask-keys" class="ask-keys"></span><span class="ask-hint">One key at a time. If a number only selects, ⏎ confirms.</span></div>
+    </section>
+    <form id="remote-composer" class="composer remote" hidden>
+      <div class="who">
+        <span class="label">PROMPT FOR ANOTHER PC</span>
+        <span class="who-row" id="remote-composer-name"></span>
+        <span class="keys">⏎ send · ⇧⏎ newline · esc interrupt</span>
+      </div>
+      <textarea id="remote-prompt" rows="3"></textarea>
+      <div class="send">
+        <button type="button" id="remote-interrupt" class="btn">⊘ STOP</button>
+        <button type="submit" id="remote-send" class="btn accent"></button>
+      </div>
+    </form>
     <form id="composer" class="composer" hidden>
       <div class="who">
         <span class="label">PROMPT</span>

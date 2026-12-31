@@ -8,6 +8,7 @@ agents.json; terminals themselves end with the host.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,7 @@ from host.adapters.base import MAX_MODEL_LEN
 from host.adapters.claude import HOOK_GRACE, STUCK_BUSY
 
 REPLAY_CHARS = 400_000
+REDRAW = 0.15      # Longer than a CLI takes to draw its screen anew.
 ENTER_DELAY = 0.5  # Between a submitted prompt and its Enter, as two separate writes.
 # Escape sequences a viewer sends without anyone typing: the browser
 # terminal answers the TUI's queries (device attributes, cursor position)
@@ -40,6 +42,10 @@ ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)
 
 def typed(data: str) -> bool:
     return bool(ESCAPES.sub("", data))
+
+
+# Keys that move a selection. No answer a terminal gives by itself ends like these.
+MOVES = re.compile(r"\x1b(?:\[[\d;]*|O)[ABCDFH]|\x1b\[[\d;]+~")
 
 
 # Queries a TUI sends its terminal (cursor position, device attributes,
@@ -151,6 +157,7 @@ class Session:
         self.last_input = 0.0
         self.last_submit = 0.0
         self.enters: deque[float] = deque(maxlen=20)  # When Enter was typed, by anyone.
+        self.keys = 0  # How often a key was pressed, by anyone.
         self.rows, self.cols = 30, 120
 
     def start(self, launch: programs.Launch, cwd: str, rows: int, cols: int) -> None:
@@ -219,6 +226,8 @@ class Session:
                 self.last_input = time.time()
             if "\r" in data:
                 self.enters.append(time.time())
+            if typed(data) or MOVES.search(data):
+                self.keys += 1
             try:
                 self.proc.write(data)
             except (EOFError, OSError):
@@ -256,27 +265,77 @@ class Session:
             return "\x1b[200~" + text.replace("\n", "\r") + "\x1b[201~"
         return text
 
-    async def submit(self, viewer, text: str) -> None:
+    def asking(self) -> bool:
+        """A question is on the screen at this moment (``activity`` may be a second old)."""
+        return activity.screen_state(self.program, self.screen_rows()) == "dialog"
+
+    async def comes_to_ask(self) -> bool:
+        """``asking``, but not deceived by a screen that is just being redrawn."""
+        if not self.asking():
+            await asyncio.sleep(REDRAW)
+        return self.asking()
+
+    def question(self) -> tuple[str, str]:
+        """The question on the screen and a mark that tells it from any other, or two empty texts.
+
+        The next question may read just the same, so the mark also changes with every key typed.
+        """
+        if self.status != "running" or not self.asking():
+            return "", ""
+        rows = self.screen_rows()
+        text = activity.dialog_excerpt(rows, program=self.program) or "\n".join(rows).strip()
+        return text, hashlib.sha256(f"{self.started_ts} {self.keys} {text}".encode("utf-8", "replace")).hexdigest()
+
+    async def submit(self, viewer, text: str, *, careful: bool = False) -> str | None:
         """A finished prompt from the composer: the text, then Enter.
 
         The person wrote it outside the terminal, so nothing half-written
         is left at the agent's prompt and notices may follow as usual.
+
+        ``careful`` is for someone who does not see this terminal live: no
+        Enter then while a question is on the screen, since it would answer
+        that. Returns why the prompt did not go in, or None.
         """
         text = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
         if not text or self.status != "running":
-            return
+            return "not_running"
         async with self.inject_lock:
             if self.status != "running":
-                return
+                return "not_running"
+            if careful and await self.comes_to_ask():
+                return "needs_answer"
+            if self.status != "running":
+                return "not_running"
             self.owner = viewer
             self.injecting = True
             try:
                 self.last_submit = time.time()
                 self.write(self.pasted(text), user=False)
                 await asyncio.sleep(ENTER_DELAY)
+                if careful and await self.comes_to_ask():  # It came up in between.
+                    self.last_input = time.time()  # Half-written: no notice on top of it.
+                    return "not_entered"
+                if careful and self.status != "running":
+                    return "not_running"
                 self.write("\r", user=False)
+                return None
             finally:
                 self.injecting = False
+
+    async def answer(self, key: str, seen: str) -> tuple[str | None, str]:
+        """One key for the question that was ``seen`` (its mark).
+
+        Returns why it was not typed, or None, and the question on the screen at that moment.
+        """
+        async with self.inject_lock:
+            if self.status != "running":
+                return "not_running", ""
+            text, mark = self.question()
+            if mark != seen:
+                return "changed" if mark else "no_question", text
+            self.write(key)
+            self.keys += 1  # Esc alone is no typing to write().
+            return None, text
 
     async def interrupt(self, viewer) -> None:
         """Send the adapter's interrupt sequence(s) to stop the current turn."""
