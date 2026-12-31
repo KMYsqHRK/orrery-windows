@@ -14,7 +14,7 @@ from hub import mcp_server  # noqa: E402
 
 class AdapterRegistryTest(unittest.TestCase):
     def test_registry_lists_expected_adapters(self):
-        self.assertEqual(adapters.adapter_ids(), ("claude", "agy", "opencode"))
+        self.assertEqual(adapters.adapter_ids(), ("claude", "agy", "opencode", "codex"))
         self.assertEqual(programs.PROGRAMS, adapters.adapter_ids())
         self.assertEqual(adapters.get_adapter("claude"), adapters.CLAUDE)
         self.assertEqual(adapters.get_adapter("agy"), adapters.AGY)
@@ -189,11 +189,12 @@ class AdapterRegistryTest(unittest.TestCase):
 
     def test_mcp_server_uses_adapter_definitions(self):
         self.assertEqual(mcp_server.CLI_EXES, adapters.all_cli_exes())
-        self.assertEqual(mcp_server.CLI_EXES, frozenset({"claude.exe", "agy.exe", "opencode.exe"}))
+        self.assertEqual(mcp_server.CLI_EXES, frozenset({"claude.exe", "agy.exe", "opencode.exe", "codex.exe"}))
         self.assertEqual(mcp_server.program_of("claude-code"), "claude")
         self.assertEqual(mcp_server.program_of("Antigravity CLI"), "agy")
         self.assertEqual(mcp_server.program_of("gemini-cli"), "agy")
         self.assertEqual(mcp_server.program_of("opencode-tui"), "opencode")
+        self.assertEqual(mcp_server.program_of("codex-mcp-client"), "codex")
         self.assertEqual(mcp_server.program_of("Some Custom Client!"), "some-custom-client")
         self.assertEqual(mcp_server.program_of(""), "client")
 

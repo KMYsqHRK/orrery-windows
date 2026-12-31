@@ -162,9 +162,10 @@ class Dispatcher:
                 if before_submit is not None and getattr(session, "last_submit", 0.0) > before_submit:
                     return  # A composer submit ran first; leave unread for the next tick.
                 session.injecting = True
-                session.write(session.pasted(notice(rows)), user=False)
+                text = notice(rows)
+                await session.paste(text)
                 await asyncio.sleep(self.enter_delay)
-                session.write("\r", user=False)
+                await session.enter(text)
                 for row in rows:
                     self.manager.hub.mark_notified(row["message_id"], row["recipient"])
             finally:

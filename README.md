@@ -26,6 +26,7 @@
 - **Claude Code**（`claude`）
 - **Antigravity CLI**（`agy`）
 - **OpenCode**（`opencode` — Ollama・LM Studio などのローカルモデルを含む各種プロバイダに対応）
+- **Codex**（`codex` — 試験対応。確認はローカルモデルで行い、OpenAI のモデルでは未確認）
 
 ## 使い方
 
@@ -39,10 +40,11 @@ start.cmd
 
 必要な Python パッケージが自動でインストールされ、ブラウザで `http://127.0.0.1:8791/` が開きます。
 
-1. 画面の **NEW AGENT** を開き、CLI（Claude Code / Antigravity / OpenCode）と作業フォルダを選びます（名前を空にすると自動で付きます）。モデルとエフォート（考える深さ）も別々に選べ、`Default` なら CLI の設定のままです。選んだ内容は、停止後の START / RESUME でも使われます。左の一覧と Planetarium には、Claude Code と Antigravity では最後の返答に使われたモデルとエフォートが出ます（端末の `/model` や `/effort` で変えると、次の返答から変わります）。
+1. 画面の **NEW AGENT** を開き、CLI（Claude Code / Antigravity / OpenCode / Codex）と作業フォルダを選びます（名前を空にすると自動で付きます）。モデルとエフォート（考える深さ）も別々に選べ、`Default` なら CLI の設定のままです。選んだ内容は、停止後の START / RESUME でも使われます。左の一覧と Planetarium には、Claude Code・Antigravity・Codex では最後の返答に使われたモデルとエフォートが出ます（端末の `/model` や `/effort` で変えると、次の返答から変わります）。
    - **Claude Code**：Opus 5.5 のようにバージョンを決めるか、`Opus (latest)` のように系列の最新モデルを選びます。候補にないモデルは、`claude-` で始まる正式名を入力します。
    - **Antigravity**：`agy models` の一覧から選びます（host の起動後に取得するため、出るまで 30 秒ほどかかることがあります。その後も 1 時間ごとに更新します）。選べるエフォートはモデルによって違います。
    - **OpenCode**：`~/.config/opencode/opencode.json` / `opencode.jsonc` の設定から選ぶか、`provider/model` 形式で入力します。エフォートの指定はありません。起動後も端末の `Ctrl+X M` で切り替えられます。
+   - **Codex**：モデルは一覧（`codex debug models`）から選ぶか、名前を入力します。接続先と承認の方針は `~/.codex/config.toml` の設定のままです。**この PC で初めて起動すると、サンドボックスの設定を聞かれます**。端末の画面で内容を読んで選んでください（1 番は管理者権限が要り、Windows に専用のユーザーとファイアウォールの規則が追加されます）。会話の表示と RESUME は、最初の返答が終わってから使えます。config.toml の `notify` は、ORRERY から起動したエージェントでは使われません（ORRERY が返答の終わりを知るために使います）。
 2. Antigravity を使う場合は、画面上部に表示される **REGISTER** を押して MCP を登録します（Claude Code と OpenCode は起動時に自動で繋がります。OpenCode は `--standalone --session <id>` と `OPENCODE_CONFIG_CONTENT` でエージェントごとに独立サーバー・固有セッション・`orrery-hub` MCP と許可ルールを注入するため、既存の `opencode.json` 設定を壊さず全体登録も不要です）。
 3. ツール呼び出しの確認を省きたい場合、Antigravity は `~/.gemini/antigravity-cli/settings.json` の `permissions.allow` に `mcp(orrery-hub/*)` を追加してください。
 
@@ -115,7 +117,7 @@ python hub\cli.py peer access pc2 full
 
 - **OS**：Windows（ConPTY 対応）
 - **Python**：3.11 以上（使用する Python を指定したい場合は環境変数 `ORRERY_PYTHON`）
-- **対象 CLI**（いずれか）：Claude Code / Antigravity CLI（`agy`） / OpenCode（`opencode`）
+- **対象 CLI**（いずれか）：Claude Code / Antigravity CLI（`agy`） / OpenCode（`opencode`） / Codex（`codex`）
 - **Python パッケージ**（[requirements.txt](requirements.txt)）：`aiohttp`、`cryptography`、`pywinpty`、`pyte`
 
 ## 貢献

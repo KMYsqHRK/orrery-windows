@@ -29,6 +29,9 @@ from host.adapters.claude import HOOK_GRACE, STUCK_BUSY
 
 REPLAY_CHARS = 400_000
 REDRAW = 0.15      # Longer than a CLI takes to draw its screen anew.
+PASTE_SHOWN = 3.0  # The longest wait for pasted text to appear (adapter.prompt_holds).
+ENTER_TAKEN = 1.5  # How long the prompt may still show it after Enter.
+ENTER_AGAIN = 2
 ENTER_DELAY = 0.5  # Between a submitted prompt and its Enter, as two separate writes.
 # Escape sequences a viewer sends without anyone typing: the browser
 # terminal answers the TUI's queries (device attributes, cursor position)
@@ -265,6 +268,27 @@ class Session:
             return "\x1b[200~" + text.replace("\n", "\r") + "\x1b[201~"
         return text
 
+    def holds(self, text: str) -> bool | None:
+        return self.adapter.prompt_holds(self.screen_rows(), text)
+
+    async def paste(self, text: str) -> None:
+        """Write ``text`` to the prompt; done once it is there, where the CLI needs that."""
+        self.write(self.pasted(text), user=False)
+        until = time.monotonic() + PASTE_SHOWN
+        while self.status == "running" and self.holds(text) is False and time.monotonic() < until:
+            await asyncio.sleep(0.05)
+
+    async def enter(self, text: str) -> None:
+        """Enter for the ``text`` just pasted, again if the CLI left it at the prompt."""
+        self.write("\r", user=False)
+        for _ in range(ENTER_AGAIN):
+            until = time.monotonic() + ENTER_TAKEN
+            while self.status == "running" and self.holds(text) and time.monotonic() < until:
+                await asyncio.sleep(0.05)
+            if self.status != "running" or not self.holds(text):
+                return
+            self.write("\r", user=False)
+
     def asking(self) -> bool:
         """A question is on the screen at this moment (``activity`` may be a second old)."""
         return activity.screen_state(self.program, self.screen_rows()) == "dialog"
@@ -310,14 +334,14 @@ class Session:
             self.injecting = True
             try:
                 self.last_submit = time.time()
-                self.write(self.pasted(text), user=False)
+                await self.paste(text)
                 await asyncio.sleep(ENTER_DELAY)
                 if careful and await self.comes_to_ask():  # It came up in between.
                     self.last_input = time.time()  # Half-written: no notice on top of it.
                     return "not_entered"
                 if careful and self.status != "running":
                     return "not_running"
-                self.write("\r", user=False)
+                await self.enter(text)
                 return None
             finally:
                 self.injecting = False

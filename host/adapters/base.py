@@ -399,6 +399,11 @@ class AgentAdapter:
     def dialog_excerpt(self, rows: list[str], max_lines: int = DIALOG_ROWS) -> str:
         return default_dialog_excerpt(rows, max_lines=max_lines)
 
+    def prompt_holds(self, rows: list[str], text: str) -> bool | None:
+        """Whether ``text`` stands at the prompt, for a CLI that takes a while to show
+        what is pasted and swallows an Enter that comes too soon. None: no need to look."""
+        return None
+
     def filter_viewer_input(self, data: str) -> str:
         return data
 

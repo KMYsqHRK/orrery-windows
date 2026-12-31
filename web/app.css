@@ -22,6 +22,7 @@
   --eng-claude:#5fb3a3;
   --eng-google:#6f9bd1;
   --eng-opencode:#b58be0;
+  --eng-codex:#d98fb0;
   --mono:'IBM Plex Mono',ui-monospace,monospace;
   --serif:'Fraunces',Georgia,serif;
 }
@@ -120,6 +121,7 @@ body.resizing.y{cursor:row-resize}
 .chip.claude{color:var(--eng-claude);border-color:rgb(95 179 163 / .45)}
 .chip.agy{color:var(--eng-google);border-color:rgb(111 155 209 / .45)}
 .chip.opencode{color:var(--eng-opencode);border-color:rgb(181 139 224 / .45)}
+.chip.codex{color:var(--eng-codex);border-color:rgb(217 143 176 / .45)}
 .line{grid-column:1 / -1;display:flex;align-items:center;gap:6px;color:var(--ink-dim);font-size:11px;margin-top:4px;min-width:0}
 .line .text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .badges{position:absolute;top:12px;right:12px;display:flex;gap:4px;align-items:center}
