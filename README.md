@@ -13,8 +13,7 @@
 - **メール・ホワイトボード（hub）**：SQLite と MCP サーバー（`orrery-hub`）により、エージェント同士がメッセージ送信・受信箱確認・スレッド閲覧・ホワイトボード共有を行えます。
 - **自動起床**：未読メールが届くと、待機中の宛先エージェントに通知を送って自動で対応を促します。
 - **別の PC とのメール（任意）**：別の Windows PC で動く ORRERY とつなぐと、エージェントが `bob@pc2` のような宛先で PC をまたいでメールをやり取りできます。相手の PC が許可していれば、その会話と画面を見て、指示や承認もできます（[設定方法](#別の-pc-とつなぐ任意)）。
-
-画面のデザインと、関係図・Planetarium のアイデアは、本家 [ORRERY](https://github.com/gyroid-eth/orrery) によるものです。作者の gyroid 氏に深く感謝します（[詳しくはこちら](#本家への感謝ライセンス)）。
+- **可視化**：関係図と Planetarium で、エージェントの動きが一目で分かります。
 
 <p>
   <img src="docs/images/v1.9.0/desktop-remote.png" alt="デスクトップ画面（別の PC のエージェントの会話）" height="260">
@@ -129,7 +128,7 @@ python hub\cli.py peer access pc2 full
 python -m pytest tests -q
 ```
 
-## 本家への感謝・ライセンス
+## 本家への謝辞・ライセンス
 
 このプロジェクトは [ORRERY](https://github.com/gyroid-eth/orrery) をもとにしており、UI デザインと各種アセットを本家から借り、関係図と Planetarium も本家のアイデアをもとに作っています。素晴らしいプロジェクトを作ってくださった本家作者の gyroid 氏に深く感謝します。
 
