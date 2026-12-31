@@ -45,7 +45,7 @@ start.cmd
    - **Antigravity**：`agy models` の一覧から選びます（host の起動後に取得するため、出るまで 30 秒ほどかかることがあります。その後も 1 時間ごとに更新します）。選べるエフォートはモデルによって違います。
    - **OpenCode**：`~/.config/opencode/opencode.json` / `opencode.jsonc` の設定から選ぶか、`provider/model` 形式で入力します。エフォートの指定はありません。起動後も端末の `Ctrl+X M` で切り替えられます。
    - **Codex**：モデルは一覧（`codex debug models`）から選ぶか、名前を入力します。接続先と承認の方針は `~/.codex/config.toml` の設定のままです。**この PC で初めて起動すると、サンドボックスの設定を聞かれます**。端末の画面で内容を読んで選んでください（1 番は管理者権限が要り、Windows に専用のユーザーとファイアウォールの規則が追加されます）。会話の表示と RESUME は、最初の返答が終わってから使えます。config.toml の `notify` は、ORRERY から起動したエージェントでは使われません（ORRERY が返答の終わりを知るために使います）。
-2. Antigravity を使う場合は、画面上部に表示される **REGISTER** を押して MCP を登録します（Claude Code と OpenCode は起動時に自動で繋がります。OpenCode は `--standalone --session <id>` と `OPENCODE_CONFIG_CONTENT` でエージェントごとに独立サーバー・固有セッション・`orrery-hub` MCP と許可ルールを注入するため、既存の `opencode.json` 設定を壊さず全体登録も不要です）。
+2. Antigravity を使う場合は、画面上部に表示される **REGISTER** を押して MCP を登録します（Claude Code・OpenCode・Codex は起動時に自動で繋がります。OpenCode は `--standalone --session <id>` と `OPENCODE_CONFIG_CONTENT` でエージェントごとに独立サーバー・固有セッション・`orrery-hub` MCP と許可ルールを注入するため、既存の `opencode.json` 設定を壊さず全体登録も不要です）。
 3. ツール呼び出しの確認を省きたい場合、Antigravity は `~/.gemini/antigravity-cli/settings.json` の `permissions.allow` に `mcp(orrery-hub/*)` を追加してください。
 
 - **終了と再開**：host のウィンドウを閉じると起動中のエージェントも終了します。次回起動時に **RESUME** で元の会話から再開できます（OpenCode の TUI 内で `/new` 等により別セッションへ切り替えた場合、RESUME は起動時の会話 ID を開き直します）。

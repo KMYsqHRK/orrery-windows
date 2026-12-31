@@ -69,6 +69,12 @@ class ScreenTest(unittest.TestCase):
             (QUESTION, "dialog"),
             (SANDBOX, "dialog"),
             ([""] * 10, "busy"),
+            (prompt() + ["  ← for agents · esc to interrupt      ⚠ 1 warning · f2 to view"], "busy"),
+            (prompt() + ["  ← for agents · ? for shortcuts"], "idle"),
+            (prompt("› 1. a list\n  2. typed here"), "idle"),
+            (prompt("› an old one") + QUESTION, "dialog"),  # A box left in the conversation.
+            ([RULE, "› 1. Yes, proceed (y)", "  2. No", RULE, "  Press enter to confirm or esc to cancel"], "dialog"),
+            ([RULE, "› 1. Yes, proceed (y)", "  Press enter to confirm", RULE], "dialog"),
         ):
             with self.subTest(rows=rows):
                 self.assertEqual(CODEX.screen_state(rows), state)
@@ -78,6 +84,11 @@ class ScreenTest(unittest.TestCase):
         for part in ("Would you like", "$ New-Item made.txt", "not an entry", "Reason:", "1. Yes", "3. No"):
             self.assertIn(part, text)
         self.assertNotIn("please run it", text)
+        # A command wrapped to the first column may look like the conversation.
+        at = QUESTION.index("  $ New-Item made.txt")
+        text = CODEX.dialog_excerpt(QUESTION[:at + 1] + ["• rm -r x", "› y", "  Would you like to z"] + QUESTION[at + 1:])
+        for part in ("Reason:", "$ New-Item made.txt", "• rm -r x", "› y"):
+            self.assertIn(part, text)
         self.assertIn("requires Administrator", CODEX.dialog_excerpt(SANDBOX))
 
     def test_prompt_holds(self):
@@ -85,23 +96,43 @@ class ScreenTest(unittest.TestCase):
         self.assertTrue(CODEX.prompt_holds(prompt("› a prompt that is too wide\n  for one row\n  last line"), text))
         self.assertTrue(CODEX.prompt_holds(prompt("› [Pasted Content 5000 chars]"), text))
         self.assertFalse(CODEX.prompt_holds(prompt(), text))
+        for short in ("hi", "do", "a", "Ask"):
+            self.assertFalse(CODEX.prompt_holds(prompt(), short))
+            self.assertTrue(CODEX.prompt_holds(prompt("› " + short), short))
         self.assertFalse(CODEX.prompt_holds(QUESTION, text))
 
 
 class EnterTest(unittest.IsolatedAsyncioTestCase):
     async def test_enter_waits_for_the_text_and_is_pressed_again(self):
         session = sessions.Session("c", asyncio.get_running_loop(), "codex")
-        session.status, keys, shown = "running", [], [False, False, True]
-        with mock.patch.object(sessions, "ENTER_DELAY", 0), mock.patch.object(sessions, "ENTER_TAKEN", 0.1), \
-                mock.patch.object(session, "holds", lambda text: shown.pop(0) if len(shown) > 1 else shown[0]), \
-                mock.patch.object(session, "write", lambda data, **_: keys.append((data, len(shown)))):
-            task = asyncio.create_task(session.submit(None, "hi"))
-            await asyncio.sleep(0.3)
-            shown[:] = [False]
-            await task
-        self.assertEqual(keys[0], ("hi", 3))
-        self.assertEqual(keys[1], ("\r", 1))  # Not before the text was there.
-        self.assertGreaterEqual([k for k, _ in keys].count("\r"), 2)
+        session.status, keys, looked = "running", [], []
+
+        def rows():
+            looked.append(len(keys))
+            if keys == ["hi"] and looked.count(1) > 5:
+                return prompt("› hi")  # Takes a while to appear.
+            return prompt("› hi") if keys == ["hi", "\r"] else prompt()  # The first Enter is swallowed.
+
+        with mock.patch.object(sessions, "ENTER_DELAY", 0), mock.patch.object(sessions, "REDRAW", 0), \
+                mock.patch.object(sessions, "ENTER_TAKEN", 0.1), mock.patch.object(session, "screen_rows", rows), \
+                mock.patch.object(session, "write", lambda data, **_: keys.append(data)):
+            self.assertIsNone(await session.submit(None, "hi"))
+        self.assertEqual(keys, ["hi", "\r", "\r"])
+        self.assertGreater(looked.count(1), 5)  # No Enter before the text was there.
+
+    async def test_no_enter_into_a_question(self):
+        for asks_after in (0, 1, 2):  # Before the text, after it, after the first Enter.
+            session = sessions.Session("c", asyncio.get_running_loop(), "codex")
+            session.status, keys = "running", []
+
+            def rows(keys=keys, asks_after=asks_after):
+                return QUESTION if len(keys) >= asks_after else prompt("› hi") if keys else prompt()
+
+            with mock.patch.object(sessions, "ENTER_DELAY", 0), mock.patch.object(sessions, "REDRAW", 0), \
+                    mock.patch.object(sessions, "ENTER_TAKEN", 0.1), mock.patch.object(session, "screen_rows", rows), \
+                    mock.patch.object(session, "write", lambda data, keys=keys, **_: keys.append(data)):
+                why = await session.submit(None, "hi")
+            self.assertEqual((why, keys), [("needs_answer", []), ("not_entered", ["hi"]), (None, ["hi", "\r"])][asks_after])
 
     async def test_other_clis_get_one_enter(self):
         session = sessions.Session("c", asyncio.get_running_loop(), "claude")
@@ -190,6 +221,19 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual((items[1]["model"], items[1]["effort"]), ("gpt-a", "low"))
         self.assertEqual(CODEX.model_used(ID), ("gpt-b", None))
         self.assertEqual(len(CODEX.read_history(ID, limit=1)), 1)
+
+    def test_a_subagent_does_not_take_over(self):
+        for meta, own in ((dict(source="cli", thread_source="user"), True), ({}, True),
+                          (dict(source=dict(subagent=dict(thread_spawn={})), thread_source="subagent"), False)):
+            self.rollout(("session_meta", meta))
+            self.assertEqual(CODEX.own_conversation(ID), own)
+        manager = mock.Mock(agents=dict(coda=sessions.Agent("coda", "codex", ".")))
+        manager.own = sessions.Manager.own
+        sessions.Manager.conversation_seen(manager, "coda", ID)
+        self.assertIsNone(manager.agents["coda"].conversation)
+        self.rollout(("session_meta", dict(source="cli")))
+        sessions.Manager.conversation_seen(manager, "coda", ID)
+        self.assertEqual(manager.agents["coda"].conversation, ID)
 
     def test_notify_reports_the_conversation(self):
         got = []

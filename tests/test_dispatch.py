@@ -363,9 +363,11 @@ class FakeSession:
 
     async def paste(self, text):
         self.write(text, user=False)
+        return True
 
     async def enter(self, text):
         self.write("\r", user=False)
+        return True
 
 
 class FakeManager:

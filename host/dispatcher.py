@@ -163,9 +163,11 @@ class Dispatcher:
                     return  # A composer submit ran first; leave unread for the next tick.
                 session.injecting = True
                 text = notice(rows)
-                await session.paste(text)
+                if not await session.paste(text):
+                    return  # A question came up: leave the mail unread for later.
                 await asyncio.sleep(self.enter_delay)
-                await session.enter(text)
+                if not await session.enter(text):
+                    return
                 for row in rows:
                     self.manager.hub.mark_notified(row["message_id"], row["recipient"])
             finally:

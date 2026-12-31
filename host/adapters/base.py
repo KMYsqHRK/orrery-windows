@@ -378,6 +378,10 @@ class AgentAdapter:
     def valid_conversation(self, conversation: object) -> bool:
         return valid_uuid(conversation)
 
+    def own_conversation(self, conversation: str) -> bool:
+        """Whether it is the agent's, not one of a helper it started."""
+        return True
+
     def normalize_conversation(self, conversation: str) -> str:
         return conversation.lower() if valid_uuid(conversation) else conversation
 

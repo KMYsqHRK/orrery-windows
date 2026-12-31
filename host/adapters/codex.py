@@ -32,10 +32,17 @@ MARK = "›"  # Opens the prompt, a sent prompt in the conversation, and the cho
 # "• Working (4s • esc to interrupt)", a few rows above the prompt.
 CODEX_BUSY = re.compile(r"^\s*\S .*\(.*\besc to interrupt\)")
 STATUS_ROWS = 10
+# That row goes away while the answer is being written; the very last row tells then.
+CODEX_WRITING = re.compile(r"(?:^|·)\s*esc to interrupt\b")
 # The first start on Windows asks how to sandbox, and takes no prompt while it sets that up.
 CODEX_WAIT = re.compile(r"^\s*› Input disabled\b")
-CODEX_DIALOG = re.compile(r"\benter (?:to )?(?:select|confirm|continue|submit)\b|\besc (?:to )?(?:back|cancel|go back)\b"
-                          r"|^\s*›\s*\d+\.\s", re.IGNORECASE | re.MULTILINE)
+# Ends a question: "Press enter to confirm or esc to cancel", "enter select · esc back".
+CODEX_KEYS = re.compile(r"^\s*(?:press )?enter (?:to )?(?:select|confirm|continue|submit)\b",
+                        re.IGNORECASE | re.MULTILINE)
+CODEX_OPTION = re.compile(r"^\s*›\s*\d+\.\s", re.MULTILINE)
+CODEX_HEADING = re.compile(r"^\s*(?:Would you like to|Do you want to|Do you trust|Set up the Codex)\b", re.IGNORECASE)
+FOOTER_ROWS = 14  # Below the prompt: model, folder and title wrap on a narrow screen.
+PLACEHOLDER = "AskCodextodoanything"  # At an empty prompt, without its spaces.
 
 # An entry of the conversation, as opposed to the question below it.
 # Only in the first column: a command that is asked about is indented and may hold anything.
@@ -139,11 +146,15 @@ def read_codex_history(conversation: str, *, limit: int = 80, path: Path | None 
 
 def prompt_top(rows: list[str]) -> int | None:
     """The row of the rule above Codex's prompt, or None while something else takes its place."""
-    rules = [i for i, row in enumerate(rows) if RULE.match(row)]
-    for top, end in reversed(list(zip(rules, rules[1:]))):
-        if end > top + 1 and rows[top + 1].lstrip().startswith(MARK):
-            return top
-    return None
+    tail = bottom(rows, len(rows))
+    rules = [i for i, row in enumerate(tail) if RULE.match(row)]
+    if len(rules) < 2:
+        return None
+    top, end = rules[-2:]
+    if (end == top + 1 or not tail[top + 1].lstrip().startswith(MARK) or len(tail) - end > FOOTER_ROWS
+            or CODEX_KEYS.search("\n".join(tail[top + 1:]))):  # A question, in the box or below it.
+        return None
+    return top
 
 
 def prompt_rows(rows: list[str]) -> list[str] | None:
@@ -237,6 +248,16 @@ class CodexAdapter(AgentAdapter):
             argv += ["resume", conversation]
         return Launch(argv=argv, env=ctx.env, conversation=conversation)
 
+    def own_conversation(self, conversation: str) -> bool:
+        """Not a subagent's: Codex runs ``notify`` for those too."""
+        path = codex_rollout(conversation)
+        try:
+            with open(path, encoding="utf-8", errors="replace") as file:
+                meta = json.loads(file.readline())["payload"]
+            return not isinstance(meta.get("source"), dict) and meta.get("thread_source") != "subagent"
+        except (OSError, TypeError, ValueError, KeyError, AttributeError):
+            return True
+
     def transcript_path(self, conversation_id: str) -> Path | None:
         return codex_rollout(conversation_id)
 
@@ -248,23 +269,34 @@ class CodexAdapter(AgentAdapter):
         top = prompt_top(rows)
         if top is None:
             tail = "\n".join(bottom(rows, DIALOG_ROWS))
-            return "dialog" if CODEX_DIALOG.search(tail) or dialog(tail) else "busy"
+            return ("dialog" if CODEX_KEYS.search(tail) or CODEX_OPTION.search(tail) or dialog(tail)
+                    else "busy")
         if CODEX_WAIT.match(rows[top + 1]):
+            return "busy"
+        if CODEX_WRITING.search(bottom(rows, 1)[0]):
             return "busy"
         above = rows[max(0, top - STATUS_ROWS):top]
         return "busy" if any(CODEX_BUSY.match(row) for row in above) else "idle"
 
     def prompt_holds(self, rows: list[str], text: str) -> bool | None:
-        prompt = "".join("".join(prompt_rows(rows) or []).split())
+        prompt = "".join("".join(prompt_rows(rows) or []).split()).removeprefix(MARK)
         lines = ["".join(line.split()) for line in text.splitlines() if line.strip()]
+        if not lines or prompt in ("", PLACEHOLDER):
+            return False
         # A long prompt scrolls, so either end will do; a very long one is folded.
-        return bool(lines) and (lines[0][:20] in prompt or lines[-1][-20:] in prompt or "[PastedContent" in prompt)
+        return prompt.startswith(lines[0][:20]) or prompt.endswith(lines[-1][-20:]) or "[PastedContent" in prompt
 
     def dialog_excerpt(self, rows: list[str], max_lines: int = DIALOG_ROWS) -> str:
-        """Everything below the last entry of the conversation: what is asked, not just the answers."""
+        """What is asked, not just the answers: from the heading, else below the conversation.
+
+        The first heading on the screen, since the command below it may hold
+        anything: rather some of the conversation too than a part of the command missing.
+        """
         tail = bottom(rows, len(rows))
-        entries = [i for i, row in enumerate(tail) if ENTRY.match(row)]
-        return "\n".join(tail[i].rstrip() for i in range(entries[-1] + 1 if entries else 0, len(tail))).strip("\n")
+        start = next((i for i, row in enumerate(tail) if CODEX_HEADING.match(row)), None)
+        if start is None:
+            start = max((i + 1 for i, row in enumerate(tail) if ENTRY.match(row)), default=0)
+        return "\n".join(row.rstrip() for row in tail[start:]).strip("\n")
 
 
 CODEX = CodexAdapter()
