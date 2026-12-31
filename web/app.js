@@ -413,7 +413,11 @@ function renderHistory(name, user, msgs, force) {
     const card = el('div', {className: `h-msg ${m.role}`});
     const who = m.role === 'user' ? user : name;
     card.append(el('div', {className: 'h-meta'}, el('span', {textContent: who}), m.ts ? el('span', {textContent: ago(m.ts)}) : null));
-    if (m.text) card.append(el('div', {textContent: m.text}));
+    // Only the agent's replies are Markdown; a user's own text (pasted code, <tags>)
+    // stays verbatim as it was typed.
+    if (m.text) card.append(m.role === 'assistant'
+      ? el('div', {className: 'md', innerHTML: OrreryMd.render(m.text)})
+      : el('div', {textContent: m.text}));
     if (m.tools && m.tools.length) {
       const tkey = `${name}:${idx}:${m.ts || ''}`;
       const det = el('details', {className: 'h-tools', open: openHistoryTools.has(tkey)});
@@ -779,8 +783,9 @@ function renderMail() {
         el('span', {className: 'imp', textContent: m.importance.toUpperCase()})),
       el('div', {className: 'subject', textContent: m.subject}),
       el('time', {textContent: ago(m.ts), title: m.ts}),
-      el('div', {className: 'body', textContent: m.body}));
-    item.addEventListener('click', () => {
+      el('div', {className: 'body md', innerHTML: OrreryMd.render(m.body)}));
+    item.addEventListener('click', (e) => {
+      if (e.target.closest('a')) return;  // A link inside the body opens, it does not close the mail.
       if (openMail.has(m.id)) openMail.delete(m.id); else openMail.add(m.id);
       item.classList.toggle('open');
     });

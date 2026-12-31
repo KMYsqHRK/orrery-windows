@@ -645,18 +645,17 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
 
         async def asked():
             """What pc2's pages get, once it has asked pc1 again."""
+            await until(lambda: "pc1" in self.two.link.connected)  # Else it would not ask.
             self.two.link.next_mail.clear()
             self.two.link.remote_mail()
             await asyncio.gather(*self.two.link.mail_tasks.values())
             return self.two.link.remote_mail()
 
-        await until(lambda: "pc1" in self.two.link.connected)
         self.assertEqual(await asked(), {})
         with self.assertRaisesRegex(Refused, "no_access"):
             await self.two.client(self.one).mail()
         self.one.allow("pc2", "full")
         await until(lambda: self.one.link.config.peers["pc2"].access == "full" and self.one.link.runner)
-        await until(lambda: "pc1" in self.two.link.connected)
         [seen] = (await asked())["pc1"]
         self.assertEqual({**seen, "id": 0, "ts": ""}, dict(
             id=0, sender="alice@pc1", recipients="carol@pc1", subject="first", importance="high", ts=""))
@@ -689,7 +688,8 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((only["subject"], only["importance"]), ("ab", "normal"))
 
         for problem, left in ((Unreachable, ["pc1"]), (Busy, ["pc1"]), (NotTrusted, [])):  # Unpaired there.
-            with mock.patch.object(Client, "request", side_effect=problem("x")):
+            # Not "request": the list of agents is fetched meanwhile, and pc1 would count as gone.
+            with mock.patch.object(Client, "mail", side_effect=problem("x")):
                 self.assertEqual(list(await asked()), left, problem)
         self.assertEqual(list(await asked()), ["pc1"])
 
@@ -1168,11 +1168,15 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                 talk = [dict(role="user", text="hello")]
                 apps[1][MANAGER].get("bob").conversation = "11111111-1111-1111-1111-111111111111"
                 pcs[1].allow("pc1", "full")
+                # The listener reopens for the change. The old one answers a view already,
+                # but what is asked of it next could be cut off.
+                link = apps[1][SETTINGS]["link"]
+                await until(lambda: link.config.peers["pc1"].access == "full" and link.runner)
                 with (mock.patch("host.adapters.claude.ClaudeAdapter.transcript_path", return_value=Path(tmp)),
                       mock.patch("host.adapters.claude.ClaudeAdapter.read_history", return_value=talk) as read):
                     end = time.monotonic() + 15
                     async with aiohttp.ClientSession() as http:  # As the page asks for it.
-                        while True:  # The listener reopens for the change.
+                        while True:
                             async with http.get(bases[0] + "/api/remote/bob%40pc2/view") as answer:
                                 view = await answer.json()
                                 if answer.status == 200:

@@ -134,6 +134,6 @@ python -m pytest tests -q
 
 このプロジェクトは [ORRERY](https://github.com/gyroid-eth/orrery) をもとにしており、UI デザインと各種アセットを本家から借り、関係図と Planetarium も本家のアイデアをもとに作っています。素晴らしいプロジェクトを作ってくださった本家作者の gyroid 氏に深く感謝します。
 
-このリポジトリのコードは [MIT ライセンス](LICENSE)です。ただし [third_party/orrery/](third_party/orrery/) 配下のファイルは対象外で、ORRERY 本家の条件（[third_party/orrery/LICENSE](third_party/orrery/LICENSE)、PolyForm Perimeter License 1.0.1）に従います。肖像画・ロゴの帰属とライセンスは [third_party/orrery/CREDITS.md](third_party/orrery/CREDITS.md) を参照してください。xterm.js およびアドオンは MIT ライセンスです。
+このリポジトリのコードは [MIT ライセンス](LICENSE)です。ただし [third_party/orrery/](third_party/orrery/) 配下のファイルは対象外で、ORRERY 本家の条件（[third_party/orrery/LICENSE](third_party/orrery/LICENSE)、PolyForm Perimeter License 1.0.1）に従います。肖像画・ロゴの帰属とライセンスは [third_party/orrery/CREDITS.md](third_party/orrery/CREDITS.md) を参照してください。xterm.js およびアドオンは MIT ライセンスです。Markdown 描画に使う [web/vendor/](web/vendor/) の marked（MIT）と DOMPurify（Apache-2.0 / MPL-2.0）もそれぞれ MIT / 二重ライセンスです。
 
 Required Notice: Copyright (c) 2026 gyroid
