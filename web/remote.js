@@ -49,8 +49,19 @@ window.OrreryRemote = (function () {
     }
   }
 
+  /**
+   * OpenCode's permission prompt: its options stand side by side without numbers, and which one is
+   * chosen shows only by its colour. Enter takes the first, Esc rejects; no arrows, so it stays so.
+   */
+  function permissionKeys(question) {
+    return /^[\s┃]*Allow once[\s┃]+(?:Always allow|Allow always)\b/m.test(question)
+      ? [['Allow once', '\r'], ['Reject', '\x1b']] : null;
+  }
+
   /** The keys worth a button for this question: [label, key]. */
   function answerKeys(question) {
+    const permission = permissionKeys(question);
+    if (permission) return permission;
     const numbers = new Set(question.split('\n').map((line) => /^[\s│]*(?:[❯>]\s*)?([1-9])\.\s/.exec(line)).filter(Boolean).map((m) => m[1]));
     return [...[...numbers].sort().map((n) => [n, n]), ...(/\(y\/n\)/i.test(question) ? [['Y', 'y'], ['N', 'n']] : []),
       ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['⏎ ENTER', '\r'], ['ESC', '\x1b']];
@@ -184,5 +195,5 @@ window.OrreryRemote = (function () {
     return remote;
   }
 
-  return {create, viewProblem, answerKeys};
+  return {create, viewProblem, answerKeys, permissionKeys};
 })();

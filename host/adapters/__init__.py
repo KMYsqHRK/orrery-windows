@@ -4,9 +4,10 @@ from __future__ import annotations
 from host.adapters.agy import AGY
 from host.adapters.base import AgentAdapter, Launch, LaunchContext
 from host.adapters.claude import CLAUDE
+from host.adapters.codex import CODEX
 from host.adapters.opencode import OPENCODE
 
-_ADAPTERS: tuple[AgentAdapter, ...] = (CLAUDE, AGY, OPENCODE)
+_ADAPTERS: tuple[AgentAdapter, ...] = (CLAUDE, AGY, OPENCODE, CODEX)
 _BY_ID: dict[str, AgentAdapter] = {adapter.id: adapter for adapter in _ADAPTERS}
 
 
@@ -48,6 +49,7 @@ def program_for_client(client: str) -> str | None:
 __all__ = [
     "AGY",
     "CLAUDE",
+    "CODEX",
     "OPENCODE",
     "AgentAdapter",
     "Launch",

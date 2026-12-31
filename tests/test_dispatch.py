@@ -361,8 +361,13 @@ class FakeSession:
         assert not user
         self.written.append(data)
 
-    def pasted(self, text):
-        return text
+    async def paste(self, text):
+        self.write(text, user=False)
+        return True
+
+    async def enter(self, text):
+        self.write("\r", user=False)
+        return True
 
 
 class FakeManager:
