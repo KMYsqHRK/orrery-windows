@@ -19,7 +19,7 @@ window.OrreryMd = (function () {
   function render(text) {
     if (!text) return '';
     return DOMPurify.sanitize(marked.parse(String(text), options),
-      {ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS});
+      {ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRS, ALLOW_DATA_ATTR: false});
   }
   return {render};
 })();
