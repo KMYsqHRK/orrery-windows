@@ -97,6 +97,8 @@ function el(tag, props = {}, ...children) {
 
 function same(a, b) { return a != null && b != null && a.toLowerCase() === b.toLowerCase(); }
 function current() { return state.agents.find((a) => same(a.name, selected)) || null; }
+function remoteAgents() { return Array.isArray(state.remote_agents) ? state.remote_agents : []; }
+function currentRemote() { return remoteAgents().find((a) => same(a.name, selected)) || null; }
 function stateOf(agent) { return agent.status === 'running' ? agent.activity : agent.status; }
 /** The model an agent answers with, else the one it was created with. */
 function modelOf(agent) { return agent.model_used || agent.model || ''; }
@@ -154,6 +156,8 @@ function selectAgent(name, openChat = true) {
     historySig = '';
     screenSig = '';
     pinnedBottom = true;
+    $('m-history').replaceChildren();  // Until its own is here, or if it never comes.
+    $('m-screen').textContent = '';
   }
   renderAgents();
   renderChatHeader();
@@ -205,7 +209,7 @@ function renderAgents() {
   const list = $('m-agents');
   const q = $('m-filter').value.trim().toLowerCase();
   list.replaceChildren();
-  $('m-agents-empty').hidden = state.agents.length > 0;
+  $('m-agents-empty').hidden = state.agents.length + remoteAgents().length > 0;
   for (const agent of state.agents) {
     const hay = `${agent.name} ${programLabel(agent.program)} ${modelOf(agent)} ${agent.cwd}`.toLowerCase();
     if (q && !hay.includes(q)) continue;
@@ -247,6 +251,33 @@ function renderAgents() {
       if (snippet) card.append(el('div', {className: 'm-card-attn', textContent: snippet}));
     }
     card.append(foot);
+    card.addEventListener('click', () => selectAgent(agent.name, true));
+    list.append(card);
+  }
+  renderRemoteAgents(list, q);
+}
+
+function renderRemoteAgents(list, q) {
+  const shown = remoteAgents().filter((a) => !q || `${a.name} ${programLabel(a.program)}`.toLowerCase().includes(q))
+    .sort((a, b) => a.peer.localeCompare(b.peer) || a.name.localeCompare(b.name));
+  let peer = null;
+  for (const agent of shown) {
+    if (agent.peer !== peer) {
+      peer = agent.peer;
+      list.append(el('li', {className: 'm-peer-head', textContent: `on ${peer}`}));
+    }
+    const card = el('li', {
+      className: `m-card remote${agent.connected ? '' : ' offline'}${same(agent.name, selected) ? ' selected' : ''}`,
+    }, el('div', {className: 'm-card-top'},
+      face(agent),
+      el('div', {className: 'm-card-info'},
+        el('div', {className: 'm-card-name'},
+          el('span', {className: 'm-card-name-text', textContent: agent.name}), makeCopyButton(agent.name), styledPill(agent.program)),
+        el('div', {className: 'm-card-foot'},
+          el('span', {className: `dot ${agent.connected ? 'idle' : 'stopped'}`}),
+          el('span', {textContent: agent.connected ? 'connected' : 'offline'})),
+      ),
+    ));
     card.addEventListener('click', () => selectAgent(agent.name, true));
     list.append(card);
   }
@@ -296,8 +327,13 @@ function renderQuickButtons(attnText) {
 }
 
 function renderChatHeader() {
-  const agent = current();
+  const agent = current(), there = currentRemote();
   const copyBtn = $('m-btn-copy-name');
+  if (there) {
+    renderRemoteChat(there);
+    return;
+  }
+  hideRemoteChat();
   if (!agent) {
     $('m-chat-name').textContent = 'No agent selected';
     copyBtn.hidden = true;
@@ -324,6 +360,7 @@ function renderChatHeader() {
   $('m-btn-start').hidden = running;
   $('m-composer').hidden = !running;
 
+  $('m-view-history').disabled = false;
   if (!userPickedView) {
     const adapter = adapterOf(agent.program);
     chatView = (adapter && adapter.supports_history) ? 'history' : 'screen';
@@ -347,6 +384,113 @@ function renderChatHeader() {
   $('m-screen').hidden = chatView !== 'screen';
 }
 
+// An agent on another PC (web/remote.js). Everything here names that PC, and
+// shares no input with the agents of this one.
+
+const remote = OrreryRemote.create({api, node: () => state.node, changed: () => renderChatHeader()});
+const REMOTE_PARTS = ['m-remote-bar', 'm-remote-note', 'm-remote-result', 'm-remote-ask', 'm-remote-composer'];
+let remoteDraftOf = '';  // Whose draft is in the box.
+let remoteAsked = '';    // The mark of the question on show.
+
+function hideRemoteChat() {
+  remote.show(null);
+  for (const id of REMOTE_PARTS) $(id).hidden = true;
+  remoteAsked = $('m-remote-ask-text').textContent = '';
+  $('m-remote-ask-keys').replaceChildren();
+}
+
+function renderRemoteChat(agent) {
+  const {data, problem} = remote.show(agent);
+  const adapter = adapterOf(agent.program);
+  const canHistory = Boolean(adapter && adapter.supports_history) && !(data && !data.supported);
+  if (!canHistory) chatView = 'screen';
+  else if (!userPickedView) chatView = 'history';
+  for (const id of ['m-btn-resume', 'm-btn-start', 'm-quick', 'm-attn-preview', 'm-composer']) $(id).hidden = true;
+
+  const activity = data && (data.status === 'running' ? data.activity : data.status);
+  const copyBtn = $('m-btn-copy-name');
+  $('m-chat-name').textContent = agent.name;
+  copyBtn.hidden = false;
+  if (!copyBtn.classList.contains('copied')) {
+    copyBtn.innerHTML = COPY_ICON;
+    copyBtn.setAttribute('aria-label', `Copy ${agent.name}`);
+  }
+  $('m-chat-status').textContent = '';
+  $('m-chat-dot').className = `dot ${activity || (agent.connected ? '' : 'stopped')}`;
+  $('m-remote-bar').hidden = false;
+  $('m-remote-bar').replaceChildren(el('b', {textContent: `on ${agent.peer}`}), ['', programLabel(agent.program),
+    activity && (ACTIVITY[activity] || activity),
+    data && !data.operable && 'view only until ORRERY is updated and restarted on both PCs'].filter((x) => x || x === '').join(' · '));
+
+  const [why, command] = problem ? OrreryRemote.viewProblem(problem, agent.peer, state.node) : [''];
+  const note = $('m-remote-note'), said = why + (problem && data ? ' (Below is what was loaded last.)' : '');
+  note.hidden = !problem;
+  if (note.dataset.shown !== said + command) {  // Leave a selection in it alone.
+    note.dataset.shown = said + command;
+    note.replaceChildren(said, ...(command ? [el('code', {textContent: command})] : []));
+  }
+
+  $('m-view-history').disabled = !canHistory;
+  $('m-view-history').classList.toggle('on', chatView === 'history');
+  $('m-view-screen').classList.toggle('on', chatView === 'screen');
+  $('m-history').hidden = chatView !== 'history';
+  $('m-screen').hidden = chatView !== 'screen';
+  const box = chatView === 'history' ? $('m-history') : $('m-screen'), height = box.clientHeight;
+  renderRemoteControls(agent);  // First, since what it shows takes room from the box.
+  if (data && chatView === 'history') showMessages(agent.name, 'USER', data);
+  else if (data) showScreen(agent.name, data.rows);
+  else {
+    const text = problem ? 'Nothing to show.' : 'Loading…';
+    historySig = screenSig = '';
+    $('m-history').replaceChildren(el('p', {className: 'm-empty', textContent: text}));
+    $('m-screen').textContent = text;
+    $('m-jump-bottom').hidden = true;
+  }
+  if (data && pinnedBottom && box.clientHeight !== height) scrollToBottom(box);
+}
+
+function renderRemoteControls(agent) {
+  const question = remote.question(), prompt = $('m-remote-prompt');
+  if (remoteDraftOf !== agent.name) {
+    remoteDraftOf = agent.name;
+    setRemotePrompt(remote.draft(agent.name));
+    prompt.placeholder = `Runs on ${agent.peer}…`;
+    $('m-remote-to').textContent = `To ${agent.name}. Runs on ${agent.peer}, not on this PC.`;
+  }
+  $('m-remote-composer').hidden = !remote.operable() || Boolean(question);
+  prompt.readOnly = $('m-remote-send').disabled = $('m-remote-stop').disabled = remote.busy;
+
+  $('m-remote-ask').hidden = !question;
+  if (!question) remoteAsked = '';
+  else if (remoteAsked !== question.seen) {
+    const {text, seen} = question;
+    remoteAsked = seen;
+    $('m-remote-ask-title').textContent = `${agent.name} asks. Your answer takes effect on ${agent.peer}:`;
+    $('m-remote-ask-text').textContent = text;
+    $('m-remote-ask-text').scrollTop = 0;  // What it is about comes first.
+    $('m-remote-ask-keys').replaceChildren(...OrreryRemote.answerKeys(text).map(([label, key]) => {
+      const button = el('button', {type: 'button', className: `m-qbtn${key === '\x1b' ? ' danger' : ''}`, textContent: label});
+      button.addEventListener('click', () => remote.operate(agent, {kind: 'answer', key, seen}));
+      return button;
+    }));
+  }
+  for (const button of $('m-remote-ask-keys').children) button.disabled = !question || !question.ready;
+
+  const result = remote.result();
+  $('m-remote-result').hidden = !result;
+  if ($('m-remote-result').textContent !== result) $('m-remote-result').textContent = result;
+}
+
+function setRemotePrompt(text) {
+  $('m-remote-prompt').value = text;
+  growPrompt($('m-remote-prompt'));
+}
+
+function growPrompt(box) {
+  box.style.height = 'auto';
+  if (box.value) box.style.height = `${Math.min(box.scrollHeight, 110)}px`;
+}
+
 function scrollToBottom(box) {
   box.scrollTop = box.scrollHeight;
   pinnedBottom = true;
@@ -354,83 +498,98 @@ function scrollToBottom(box) {
 }
 
 async function refreshChat(force = false) {
-  const agent = current();
-  if (!agent || activeTab !== 'chat') return;
-  if (chatView === 'history') {
-    const box = $('m-history');
+  if (activeTab !== 'chat') return;
+  if (currentRemote()) {
+    if (force) renderChatHeader();
+    remote.ask();
+    return;
+  }
+  const agent = current(), view = chatView;
+  if (!agent) return;
+  const gone = () => !same(agent.name, selected) || chatView !== view;  // Another one was picked meanwhile.
+  if (view === 'history') {
     try {
       const data = await api('GET', `/api/agents/${encodeURIComponent(agent.name)}/history?limit=120`);
+      if (gone()) return;
       if (!data.supported && !userPickedView) {
         chatView = 'screen';
         renderChatHeader();
         refreshChat(true);
         return;
       }
-      const msgs = data.messages || [];
-      const last = msgs[msgs.length - 1];
-      const sig = `${agent.name}:${msgs.length}:${last ? `${last.ts}:${(last.text || '').length}:${(last.tools || []).length}` : ''}`;
-      if (!force && sig === historySig) return;
-      historySig = sig;
-      const prevScrollTop = box.scrollTop;
-      box.replaceChildren();
-      if (!msgs.length) {
-        box.append(el('p', {
-          className: 'm-empty',
-          textContent: data.supported
-            ? 'No conversation yet.\nSend a prompt below, or see the live screen in the Screen tab.'
-            : 'No history view for this agent. See the Screen tab.',
-        }));
-        return;
-      }
-      msgs.forEach((m, idx) => {
-        if (m.role === 'system') {
-          box.append(el('div', {className: 'm-sys', textContent: m.text}));
-          return;
-        }
-        const card = el('div', {className: `m-msg ${m.role}`});
-        const who = m.role === 'user' ? 'YOU' : agent.name;
-        card.append(el('div', {className: 'm-msg-meta'},
-          el('span', {textContent: who}),
-          m.ts ? el('span', {textContent: ago(m.ts)}) : null,
-        ));
-        if (m.text) card.append(el('div', {textContent: m.text}));
-        if (m.tools && m.tools.length) {
-          const tkey = `${agent.name}:${idx}:${m.ts || ''}`;
-          const det = el('details', {className: 'm-tools', open: openTools.has(tkey)});
-          det.addEventListener('toggle', () => {
-            if (det.open) openTools.add(tkey); else openTools.delete(tkey);
-          });
-          det.append(el('summary', {textContent: `Tools (${m.tools.length})`}));
-          const ul = el('ul');
-          for (const t of m.tools) {
-            ul.append(el('li', {}, el('code', {textContent: t.name}), t.summary ? ` ${t.summary}` : ''));
-          }
-          det.append(ul);
-          card.append(det);
-        }
-        box.append(card);
-      });
-      if (pinnedBottom || force) scrollToBottom(box);
-      else box.scrollTop = prevScrollTop;
+      showMessages(agent.name, 'YOU', data, force);
     } catch (_) {}
   } else {
-    const pre = $('m-screen');
     try {
       const data = await api('GET', `/api/agents/${encodeURIComponent(agent.name)}/screen`);
-      const text = (data.rows || []).join('\n').trimEnd() || '(the screen is empty)';
-      const sig = `${agent.name}:${text}`;
-      if (!force && sig === screenSig) return;
-      screenSig = sig;
-      pre.textContent = text;
-      if (pinnedBottom || force) scrollToBottom(pre);
+      if (!gone()) showScreen(agent.name, data.rows || [], force);
     } catch (_) {
-      pre.textContent = '(not running)';
+      if (!gone()) $('m-screen').textContent = '(not running)';
     }
   }
 }
 
+function showScreen(name, rows, force = false) {
+  const pre = $('m-screen');
+  const text = rows.join('\n').trimEnd() || '(the screen is empty)';
+  const sig = `${name}:${text}`;
+  if (!force && sig === screenSig) return;
+  screenSig = sig;
+  pre.textContent = text;
+  if (pinnedBottom || force) scrollToBottom(pre);
+}
+
+function showMessages(name, user, data, force = false) {
+  const box = $('m-history');
+  const msgs = data.messages || [];
+  const last = msgs[msgs.length - 1];
+  const sig = `${name}:${msgs.length}:${last ? `${last.ts}:${(last.text || '').length}:${(last.tools || []).length}` : ''}`;
+  if (!force && sig === historySig) return;
+  historySig = sig;
+  const prevScrollTop = box.scrollTop;
+  box.replaceChildren();
+  if (!msgs.length) {
+    box.append(el('p', {
+      className: 'm-empty',
+      textContent: data.supported
+        ? 'No conversation yet.\nSend a prompt below, or see the live screen in the Screen tab.'
+        : 'No history view for this agent. See the Screen tab.',
+    }));
+    return;
+  }
+  msgs.forEach((m, idx) => {
+    if (m.role === 'system') {
+      box.append(el('div', {className: 'm-sys', textContent: m.text}));
+      return;
+    }
+    const card = el('div', {className: `m-msg ${m.role}`});
+    card.append(el('div', {className: 'm-msg-meta'},
+      el('span', {textContent: m.role === 'user' ? user : name}),
+      m.ts ? el('span', {textContent: ago(m.ts)}) : null,
+    ));
+    if (m.text) card.append(el('div', {textContent: m.text}));
+    if (m.tools && m.tools.length) {
+      const tkey = `${name}:${idx}:${m.ts || ''}`;
+      const det = el('details', {className: 'm-tools', open: openTools.has(tkey)});
+      det.addEventListener('toggle', () => {
+        if (det.open) openTools.add(tkey); else openTools.delete(tkey);
+      });
+      det.append(el('summary', {textContent: `Tools (${m.tools.length})`}));
+      const ul = el('ul');
+      for (const t of m.tools) {
+        ul.append(el('li', {}, el('code', {textContent: t.name}), t.summary ? ` ${t.summary}` : ''));
+      }
+      det.append(ul);
+      card.append(det);
+    }
+    box.append(card);
+  });
+  if (pinnedBottom || force) scrollToBottom(box);
+  else box.scrollTop = prevScrollTop;
+}
+
 async function refreshMail() {
-  if ((state.remote_agents || []).length && !document.hidden) {
+  if (remoteAgents().length && !document.hidden) {
     api('GET', '/api/remote-mail').then(({mail}) => graph.addRemoteMail(mail)).catch(() => {});
   }
   try {
@@ -443,8 +602,8 @@ async function refreshMail() {
 
 function renderMail() {
   const names = ['ALL', ...state.agents.map((a) => a.name)];
-  // Someone on another PC, picked in the Planetarium.
-  if ((state.remote_agents || []).some((a) => a.name === mailFilter)) names.push(mailFilter);
+  // Of the many on other PCs, only the one in the chat.
+  names.push(...remoteAgents().filter((a) => same(a.name, selected) || a.name === mailFilter).map((a) => a.name));
   if (!names.includes(mailFilter)) mailFilter = 'ALL';
   const chips = $('m-mail-chips');
   chips.replaceChildren();
@@ -485,7 +644,7 @@ async function refresh() {
   } catch (_) {
     return;
   }
-  if (selected && !current()) selected = null;
+  if (selected && !current() && !currentRemote()) selected = null;
   if (!selected && state.agents.length) selected = state.agents[0].name;
   launcher.update(state);
   renderSummary();
@@ -513,10 +672,7 @@ const graph = OrreryGraph.createModel();
 const planetarium = OrreryGraph.createView($('m-planet-graph'), graph, {
   large: true,
   onPick(agent) {
-    if (!agent) return;
-    if (!agent.group) { selectAgent(agent.name); return; }
-    mailFilter = agent.name;  // No chat with an agent on another PC: its mail instead.
-    switchTab('mail');
+    if (agent) selectAgent(agent.name);
   },
 });
 $('m-planet-reset').addEventListener('click', () => planetarium.reset());
@@ -586,9 +742,36 @@ $('m-stop-btn').addEventListener('click', async () => {
 });
 
 const promptEl = $('m-prompt');
-promptEl.addEventListener('input', () => {
-  promptEl.style.height = 'auto';
-  promptEl.style.height = `${Math.min(promptEl.scrollHeight, 110)}px`;
+promptEl.addEventListener('input', () => growPrompt(promptEl));
+
+$('m-remote-prompt').addEventListener('input', () => {
+  remote.edit(remoteDraftOf, $('m-remote-prompt').value);
+  growPrompt($('m-remote-prompt'));
+});
+
+$('m-remote-composer').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const agent = currentRemote();
+  if (!agent || remote.busy || !same(agent.name, remoteDraftOf)) return;
+  pinnedBottom = true;
+  await remote.submit(agent);
+  if (same(remoteDraftOf, agent.name)) setRemotePrompt(remote.draft(agent.name));
+});
+
+$('m-remote-stop').addEventListener('click', () => {
+  const agent = currentRemote();
+  if (agent) remote.operate(agent, {kind: 'interrupt'});
+});
+
+$('m-remote-prompt').addEventListener('keydown', (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    $('m-remote-composer').requestSubmit();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    if ($('m-remote-prompt').value) $('m-remote-prompt').blur(); else $('m-remote-stop').click();
+  }
 });
 
 promptEl.addEventListener('keydown', (event) => {
@@ -622,10 +805,13 @@ document.addEventListener('keydown', (event) => {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (ae && ae.isContentEditable)) {
     return;
   }
-  if (activeTab === 'chat' && event.key === '/' && !$('m-composer').hidden) {
-    event.preventDefault();
-    promptEl.focus();
-    return;
+  if (activeTab === 'chat' && event.key === '/') {
+    const box = [promptEl, $('m-remote-prompt')].find((b) => !b.closest('form').hidden);
+    if (box) {
+      event.preventDefault();
+      box.focus();
+      return;
+    }
   }
   if (activeTab === 'chat' && !$('m-quick').hidden) {
     const onControl = ae && ae !== document.body && !ae.classList.contains('m-qbtn')
@@ -690,7 +876,7 @@ $('m-composer').addEventListener('submit', async (event) => {
 });
 
 $('m-btn-copy-name').addEventListener('click', async () => {
-  const agent = current();
+  const agent = current() || currentRemote();
   if (!agent) return;
   if (await copyText(agent.name)) flashCopied($('m-btn-copy-name'));
 });

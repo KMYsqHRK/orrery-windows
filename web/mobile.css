@@ -143,6 +143,24 @@ body{display:flex;flex-direction:column}
   border-radius:10px;padding:9px 11px;font-size:15px;line-height:1.4}
 .m-composer textarea:focus{outline:none;border-color:rgb(var(--theme-accent-rgb) / .55)}
 
+/* Agents on another PC */
+.m-peer-head{margin:8px 2px -2px;font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--ink-dim)}
+.m-card.remote{border-style:dashed}
+.m-card.remote.offline .m-card-top{opacity:.55}
+.m-remote-bar{flex:none;padding:6px 12px;font-family:var(--mono);font-size:11px;line-height:1.5;color:var(--ink-dim);
+  background:var(--panel);border-bottom:1px dashed rgb(var(--theme-accent-rgb) / .4);overflow-wrap:anywhere}
+.m-remote-bar b{color:var(--amber);font-weight:600}
+.m-remote-note{flex:none;max-height:32dvh;overflow-y:auto;margin:8px 12px;padding:9px 11px;border:1px solid rgb(var(--theme-accent-rgb) / .4);
+  border-radius:10px;background:var(--panel);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.m-remote-note code{display:block;margin-top:6px;font-family:var(--mono);font-size:12px;color:var(--amber);user-select:all}
+.m-composer.remote{flex-wrap:wrap;border-top:1px dashed rgb(var(--theme-accent-rgb) / .5)}
+.m-remote-to{flex:1 0 100%;font-family:var(--mono);font-size:11px;color:var(--amber);overflow-wrap:anywhere}
+.m-composer textarea:read-only{opacity:.55}
+.m-remote-hint{font-size:11px;color:var(--ink-dim)}
+.m-quick-label{overflow-wrap:anywhere}
+#m-remote-ask .m-quick-label{white-space:normal}
+.m-qbtn:disabled{opacity:.4}
+
 /* Mail tab */
 .m-chips{flex:none;display:flex;gap:6px;padding:10px 12px 6px;overflow-x:auto;background:var(--panel);border-bottom:1px solid var(--hair-2)}
 .m-chips button{border:1px solid var(--hair);border-radius:14px;background:transparent;padding:4px 12px;
