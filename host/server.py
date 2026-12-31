@@ -44,7 +44,7 @@ sys.path.insert(0, str(WINDOWS))
 from hub.db import HubError  # noqa: E402
 from host import __version__, adapters, folders, portraits, programs  # noqa: E402
 from host.dispatcher import Dispatcher  # noqa: E402
-from host.peer_link import PeerLink  # noqa: E402
+from host.peer_link import NoView, PeerLink  # noqa: E402
 from host.sessions import Manager  # noqa: E402
 
 WEB = WINDOWS / "web"
@@ -494,6 +494,14 @@ async def view_for_peer(manager, name: str) -> dict:
     return dict(talk, rows=session.screen_rows(), status=session.status, activity=session.activity)
 
 
+async def remote_view(request):
+    """The conversation and screen of an agent on a paired PC; nothing of it is kept here."""
+    try:
+        return web.json_response(await request.app[SETTINGS]["link"].view(request.match_info["name"]))
+    except NoView as exc:
+        return error(str(exc), 502)
+
+
 async def submit_prompt(request):
     """Submit a prompt to a running agent over HTTP (used by mobile UI)."""
     try:
@@ -729,6 +737,7 @@ def make_app(port: int, hub_db: str | None = None, *, builder=None,
     app.router.add_delete("/api/agents/{name}", remove_agent)
     app.router.add_get("/api/agents/{name}/screen", screen)
     app.router.add_get("/api/agents/{name}/history", history)
+    app.router.add_get("/api/remote/{name}/view", remote_view)
     app.router.add_post("/api/agents/{name}/submit", submit_prompt)
     app.router.add_post("/api/agents/{name}/input", send_input)
     app.router.add_post("/api/agents/{name}/interrupt", interrupt_agent)

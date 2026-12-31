@@ -31,7 +31,7 @@ try:
     import cryptography  # noqa: F401
     from aiohttp import web
     from host import peers, programs
-    from host.peer_link import MAX_VIEW, Busy, Client, NotTrusted, PeerLink, Refused, Unreachable, fit
+    from host.peer_link import MAX_VIEW, Busy, Client, NotTrusted, NoView, PeerLink, Refused, Unreachable, fit
 except ImportError:  # pragma: no cover
     peers = None
 
@@ -624,6 +624,50 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
         (self.one.state / "peers.json").write_text("{", encoding="utf-8")
         self.assertEqual(await refusal(), "no_access")
 
+    async def test_why_an_agent_cannot_be_viewed(self):
+        async def problem(address="alice@pc1"):
+            with self.assertRaises(NoView) as caught:
+                await self.two.link.view(address)
+            return str(caught.exception)
+
+        await self.connect()
+        self.assertEqual(await problem(), "no_access")
+        self.one.allow("pc2", "full")
+        await until(lambda: self.one.link.config.peers["pc2"].access == "full" and self.one.link.runner)
+        view = await self.two.link.view("alice@PC1")
+        self.assertEqual(view, await self.one.view("alice"))
+        self.assertEqual(await problem("nobody@pc1"), "no_such_agent")
+        for address in ("..@pc1", "a/b@pc1", "a?b@pc1", "@pc1"):
+            self.assertEqual(await problem(address), "no_such_agent", address)
+        for address in ("alice@pc9", "alice", "alice@"):
+            self.assertEqual(await problem(address), "not_paired", address)
+
+        broken = ({}, dict(messages=[None], rows=[]), dict(messages=[], rows=[1]), dict(messages="", rows=[]))
+        for answer in broken:
+            with mock.patch.object(Client, "request", return_value=dict(answer, protocol=1)):
+                self.assertEqual(await problem(), "failed", answer)
+        with mock.patch.object(Client, "request", return_value=dict(view, protocol=2)):
+            self.assertEqual(await problem(), "outdated")
+        with mock.patch.object(self.one.link, "view_here", side_effect=RuntimeError):
+            self.assertEqual(await problem(), "failed")
+
+        # A host from before views: nothing at the path, and mail goes on.
+        await self.one.stop()
+        with mock.patch.object(PeerLink, "get_view", side_effect=web.HTTPNotFound):
+            self.one.start()
+            await until(lambda: self.one.link.runner)
+            self.assertEqual(await problem(), "outdated")
+            self.two.hub.send("bob", "alice@pc1", "s", "still works")
+            await until(lambda: self.bodies(self.one, "alice"))
+        await self.one.stop()
+        self.assertEqual(await problem(), "offline")
+        with self.one.here():
+            peers.remove("pc2")
+            peers.join(*peers.decode(self.three.pair()))
+        self.one.start()
+        await until(lambda: self.one.link.runner)
+        self.assertEqual(await problem(), "untrusted")
+
     async def test_view_is_for_the_certificate_with_access(self):
         self.one.join(self.three.pair())
         with self.one.here():
@@ -911,11 +955,14 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                 with (mock.patch("host.adapters.claude.ClaudeAdapter.transcript_path", return_value=Path(tmp)),
                       mock.patch("host.adapters.claude.ClaudeAdapter.read_history", return_value=talk) as read):
                     end = time.monotonic() + 15
-                    while True:  # The listener reopens for the change.
-                        try:
-                            view = await pcs[0].client(pcs[1]).request("GET", "/api/peer/agents/bob/view")
-                            break
-                        except (Unreachable, Refused):
+                    async with aiohttp.ClientSession() as http:  # As the page asks for it.
+                        while True:  # The listener reopens for the change.
+                            async with http.get(bases[0] + "/api/remote/bob%40pc2/view") as answer:
+                                view = await answer.json()
+                                if answer.status == 200:
+                                    break
+                            self.assertEqual(answer.status, 502)
+                            self.assertIn(view["error"], ("no_access", "offline", "untrusted"))
                             self.assertLess(time.monotonic(), end)
                             await asyncio.sleep(0.05)
                 self.assertEqual((view["supported"], view["messages"], view["status"]), (True, talk, "running"))

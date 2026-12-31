@@ -32,7 +32,7 @@ import aiohttp
 from aiohttp import web
 
 from host import peers
-from hub.db import Hub, HubError, now as hub_now
+from hub.db import Hub, HubError, check_name, now as hub_now
 
 PROTOCOL = 1
 TICK = 1.0
@@ -60,6 +60,13 @@ class Busy(Exception):
 
 class Refused(Exception):
     """The other PC will never take this message."""
+
+
+class NoView(Exception):
+    """Why an agent there cannot be viewed, as one word for the page:
+
+    not_paired, no_access, no_such_agent, outdated, offline, untrusted, failed
+    """
 
 
 def log(text: str) -> None:
@@ -158,6 +165,29 @@ class Client:
         if not isinstance(unknown, list):
             raise Busy("unexpected answer")
         return [name for name in mail["to"] if name in unknown]
+
+    async def view(self, name: str) -> dict:
+        try:
+            data = await self.request("GET", f"/api/peer/agents/{name}/view")
+        except NotTrusted as exc:
+            raise NoView("untrusted") from exc
+        except Unreachable as exc:
+            raise NoView("offline") from exc
+        except Refused as exc:
+            reason = str(exc)
+            # Before views existed, there was nothing at this path: not even a reason.
+            raise NoView(reason if reason in ("no_access", "no_such_agent")
+                         else "outdated" if reason == "HTTP 404" else "failed") from exc
+        except Busy as exc:
+            raise NoView("failed") from exc
+        if data.get("protocol") != PROTOCOL:
+            raise NoView("outdated")
+        messages, rows = data.get("messages"), data.get("rows")
+        if not (isinstance(messages, list) and all(isinstance(m, dict) for m in messages)
+                and isinstance(rows, list) and all(isinstance(row, str) for row in rows)):
+            raise NoView("failed")
+        return dict(supported=bool(data.get("supported")), messages=messages, rows=rows,
+                    status=str(data.get("status")), activity=str(data.get("activity")))
 
 
 class PeerLink:
@@ -380,6 +410,18 @@ class PeerLink:
         if not self.may_operate(request):  # Taken back while the conversation was read.
             return web.json_response(dict(error="no_access"), status=409)
         return web.json_response(dict(fit(view, MAX_VIEW), protocol=PROTOCOL))
+
+    async def view(self, address: str) -> dict:
+        """What there is to see of an agent on a paired PC, bob@pc2, or NoView."""
+        name, _, label = address.partition("@")
+        client = self.clients.get(label.lower())
+        if client is None:
+            raise NoView("not_paired")
+        try:
+            name = check_name(name)
+        except HubError as exc:
+            raise NoView("no_such_agent") from exc
+        return await client.view(name)
 
     def remote_agents(self) -> list[dict]:
         """The agents in the paired PCs' rosters, for the graph. Empty for a PC
