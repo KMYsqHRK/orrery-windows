@@ -25,6 +25,11 @@ ID = "01a2cad6-3dcf-7373-bc28-60393748f5ae"
 RULE = "─" * 60
 
 
+def shaded(text="› Ask Codex to do anything", *above, footer=("  some-model · ~\\work", "  ← for agents · ? for shortcuts")):
+    """The same with the terminal's colours known."""
+    return ["› hello", "", "", "• Hi.", "", *above, "", *text.split("\n"), "", *footer, ""]
+
+
 def prompt(text="› Ask Codex to do anything", *above):
     return ["› hello", "", "• Hi.", "", *above, RULE, *text.split("\n"), RULE, "  some-model · ~\\work", "", ""]
 
@@ -67,6 +72,15 @@ class ScreenTest(unittest.TestCase):
             (prompt("› Ask Codex to do anything", "• It says esc to interrupt there.", ""), "idle"),
             (prompt("› Input disabled until setup completes."), "busy"),
             (QUESTION, "dialog"),
+            (shaded(), "idle"),
+            (shaded("› half written\n\n  third line"), "idle"),
+            (shaded("› 1. a list\n  2. typed here"), "idle"),
+            (shaded("› /", "› /model   choose model", "  /presets  run or save", ""), "idle"),
+            (shaded("› Ask Codex to do anything", "• Working (3s • esc to interrupt)", ""), "busy"),
+            (shaded(footer=("  some-model · ~\\work", "  ← for agents · esc to interrupt")), "busy"),
+            (shaded("› Input disabled until setup completes."), "busy"),
+            (shaded() + QUESTION, "dialog"),
+            (["› sent just now", "", "", "• Hi."], "busy"),  # No prompt drawn yet.
             (SANDBOX, "dialog"),
             ([""] * 10, "busy"),
             (prompt() + ["  ← for agents · esc to interrupt      ⚠ 1 warning · f2 to view"], "busy"),
@@ -98,6 +112,8 @@ class ScreenTest(unittest.TestCase):
         self.assertTrue(CODEX.prompt_holds(prompt("› a prompt that is too wide\n  for one row\n  last line"), text))
         self.assertTrue(CODEX.prompt_holds(prompt("› [Pasted Content 5000 chars]"), text))
         self.assertFalse(CODEX.prompt_holds(prompt(), text))
+        self.assertTrue(CODEX.prompt_holds(shaded("› a prompt that is too wide\n  for one row\n  last line"), text))
+        self.assertFalse(CODEX.prompt_holds(shaded(), text))
         for short in ("hi", "do", "a", "Ask"):
             self.assertFalse(CODEX.prompt_holds(prompt(), short))
             self.assertTrue(CODEX.prompt_holds(prompt("› " + short), short))

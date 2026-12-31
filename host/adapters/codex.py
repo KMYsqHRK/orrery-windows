@@ -144,25 +144,32 @@ def read_codex_history(conversation: str, *, limit: int = 80, path: Path | None 
     return [item for item in found if item["role"] != "model"][-max(1, limit):]
 
 
-def prompt_top(rows: list[str]) -> int | None:
-    """The row of the rule above Codex's prompt, or None while something else takes its place."""
+def prompt_box(rows: list[str]) -> tuple[int, int] | None:
+    """The rows of Codex's prompt as (first, one after the last), or None while something else takes its place.
+
+    Codex draws it between two rules or, when it knows the terminal's colours
+    (a browser that shows it answers that question), as a shaded band: no rule
+    then, just a blank row between the prompt and the footer.
+    """
     tail = bottom(rows, len(rows))
-    rules = [i for i, row in enumerate(tail) if RULE.match(row)]
-    if len(rules) < 2:
+    first = next((i for i in range(len(tail) - 1, -1, -1) if tail[i].startswith(MARK)), None)
+    if first is None:
         return None
-    top, end = rules[-2:]
-    if (end == top + 1 or not tail[top + 1].lstrip().startswith(MARK) or len(tail) - end > FOOTER_ROWS
-            or CODEX_KEYS.search("\n".join(tail[top + 1:]))):  # A question, in the box or below it.
+    below = tail[first + 1:]
+    if any(ENTRY.match(row) for row in below) or CODEX_KEYS.search("\n".join(tail[first:])):
+        return None  # A prompt sent earlier, or the options of a question.
+    if first and RULE.match(tail[first - 1]):
+        end = next((i for i, row in enumerate(below) if RULE.match(row)), None)
+    else:
+        end = next((i for i in range(len(below) - 1, -1, -1) if not below[i].strip()), None)
+    if end is None or len(below) - end > FOOTER_ROWS:
         return None
-    return top
+    return first, first + 1 + end
 
 
 def prompt_rows(rows: list[str]) -> list[str] | None:
-    top = prompt_top(rows)
-    if top is None:
-        return None
-    end = next(i for i in range(top + 1, len(rows)) if RULE.match(rows[i]))
-    return [row.rstrip() for row in rows[top + 1:end]]
+    box = prompt_box(rows)
+    return None if box is None else [row.rstrip() for row in rows[box[0]:box[1]]]
 
 
 def native_exe(shim: str) -> str:
@@ -266,17 +273,15 @@ class CodexAdapter(AgentAdapter):
         return read_codex_history(conversation_id, limit=limit, path=path)
 
     def screen_state(self, rows: list[str]) -> str:
-        top = prompt_top(rows)
-        if top is None:
+        box = prompt_box(rows)
+        if box is None:
             tail = "\n".join(bottom(rows, DIALOG_ROWS))
             return ("dialog" if CODEX_KEYS.search(tail) or CODEX_OPTION.search(tail) or dialog(tail)
                     else "busy")
-        if CODEX_WAIT.match(rows[top + 1]):
+        first, end = box
+        if CODEX_WAIT.match(rows[first]) or any(CODEX_WRITING.search(row) for row in rows[end:]):
             return "busy"
-        end = next(i for i in range(top + 1, len(rows)) if RULE.match(rows[i]))
-        if any(CODEX_WRITING.search(row) for row in rows[end + 1:]):
-            return "busy"
-        above = rows[max(0, top - STATUS_ROWS):top]
+        above = rows[max(0, first - STATUS_ROWS):first]
         return "busy" if any(CODEX_BUSY.match(row) for row in above) else "idle"
 
     def prompt_holds(self, rows: list[str], text: str) -> bool | None:

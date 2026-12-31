@@ -113,7 +113,7 @@ body.resizing.y{cursor:row-resize}
 .card.remote.selected{border-color:rgb(var(--theme-accent-rgb) / .6)}
 .card .copy-btn{opacity:.45}
 .card:hover .copy-btn,.card.selected .copy-btn,.card .copy-btn:focus-visible,.card .copy-btn.copied{opacity:1}
-.chips-row{display:flex;flex-wrap:wrap;gap:4px}
+.chips-row{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
 .chip{border:1px solid var(--hair);border-radius:4px;padding:1px 6px;font-size:10px;letter-spacing:.08em;color:var(--ink-dim);
   max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chip.model{display:inline-flex;align-items:center;gap:6px}
