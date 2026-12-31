@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -25,11 +25,11 @@
   <!-- AGENTS TAB -->
   <section id="tab-agents" class="m-panel">
     <div class="m-bar">
-      <input id="m-filter" class="m-search" placeholder="エージェントを検索…" autocomplete="off">
+      <input id="m-filter" class="m-search" placeholder="Search agents…" autocomplete="off">
       <button type="button" id="m-new-btn" class="m-btn accent">+ NEW</button>
     </div>
     <ul id="m-agents" class="m-cards"></ul>
-    <p id="m-agents-empty" class="m-empty" hidden>エージェントがいません。<br>+ NEW から作成できます。</p>
+    <p id="m-agents-empty" class="m-empty" hidden>No agents yet.<br>Create one with + NEW.</p>
   </section>
 
   <!-- CHAT TAB -->
@@ -38,13 +38,13 @@
       <div class="m-chat-who">
         <span id="m-chat-dot" class="dot"></span>
         <span id="m-chat-name" class="m-chat-name">—</span>
-        <button type="button" id="m-btn-copy-name" class="m-copy-btn" title="エージェント名をコピー" aria-label="エージェント名をコピー" hidden></button>
+        <button type="button" id="m-btn-copy-name" class="m-copy-btn" title="Copy agent name" aria-label="Copy agent name" hidden></button>
         <span id="m-chat-status" class="m-chat-status"></span>
       </div>
       <div class="m-chat-actions">
         <div class="m-seg">
-          <button type="button" id="m-view-history" class="m-seg-btn on">履歴</button>
-          <button type="button" id="m-view-screen" class="m-seg-btn">画面</button>
+          <button type="button" id="m-view-history" class="m-seg-btn on">History</button>
+          <button type="button" id="m-view-screen" class="m-seg-btn">Screen</button>
         </div>
         <button type="button" id="m-btn-resume" class="m-btn accent" hidden>RESUME</button>
         <button type="button" id="m-btn-start" class="m-btn" hidden>START</button>
@@ -54,33 +54,33 @@
     <div class="m-stage-wrap">
       <div id="m-history" class="m-history"></div>
       <pre id="m-screen" class="m-screen" hidden></pre>
-      <button type="button" id="m-jump-bottom" class="m-jump" hidden>↓ 最新へ</button>
+      <button type="button" id="m-jump-bottom" class="m-jump" hidden>↓ Latest</button>
     </div>
 
     <div id="m-quick" class="m-quick" hidden>
       <div id="m-attn-preview" class="m-attn-preview" hidden>
         <div class="m-attn-head">
-          <span class="m-quick-label">確認内容</span>
-          <button type="button" id="m-attn-open-screen" class="m-attn-link">画面で見る</button>
+          <span class="m-quick-label">Question</span>
+          <button type="button" id="m-attn-open-screen" class="m-attn-link">Show screen</button>
         </div>
         <pre id="m-attn-text" class="m-attn-text"></pre>
       </div>
       <div id="m-quick-row" class="m-quick-row">
-        <span class="m-quick-label">判断待ち</span>
+        <span class="m-quick-label">Needs you</span>
         <button type="button" class="m-qbtn accent" data-input="1&#13;">1</button>
         <button type="button" class="m-qbtn" data-input="2&#13;">2</button>
         <button type="button" class="m-qbtn" data-input="3&#13;">3</button>
-        <button type="button" class="m-qbtn" data-input="&#27;[A" aria-label="上">↑</button>
-        <button type="button" class="m-qbtn" data-input="&#27;[B" aria-label="下">↓</button>
+        <button type="button" class="m-qbtn" data-input="&#27;[A" aria-label="Up">↑</button>
+        <button type="button" class="m-qbtn" data-input="&#27;[B" aria-label="Down">↓</button>
         <button type="button" class="m-qbtn" data-input="&#13;">Enter</button>
         <button type="button" class="m-qbtn danger" data-input="&#27;">Esc</button>
       </div>
     </div>
 
     <form id="m-composer" class="m-composer">
-      <textarea id="m-prompt" rows="1" placeholder="プロンプトを入力…"></textarea>
-      <button type="button" id="m-stop-btn" class="m-btn danger" title="中断 (Esc)">■</button>
-      <button type="submit" id="m-send-btn" class="m-btn accent" title="送信 (Ctrl+Enter)">送信</button>
+      <textarea id="m-prompt" rows="1" placeholder="Write a prompt…"></textarea>
+      <button type="button" id="m-stop-btn" class="m-btn danger" title="Interrupt (Esc)">■</button>
+      <button type="submit" id="m-send-btn" class="m-btn accent" title="Send (Ctrl+Enter)">Send</button>
     </form>
   </section>
 
@@ -88,20 +88,20 @@
   <section id="tab-mail" class="m-panel" hidden>
     <div id="m-mail-chips" class="m-chips"></div>
     <ul id="m-mail-list" class="m-mail-list"></ul>
-    <p id="m-mail-empty" class="m-empty" hidden>まだメールがありません。</p>
+    <p id="m-mail-empty" class="m-empty" hidden>No mail yet.</p>
   </section>
 
   <!-- PLANETARIUM TAB -->
   <section id="tab-planet" class="m-panel m-planet" hidden>
     <div class="m-planet-bar">
       <div id="m-legend" class="og-legend"></div>
-      <button type="button" id="m-planet-reset" class="m-btn">全体を表示</button>
+      <button type="button" id="m-planet-reset" class="m-btn">Show all</button>
     </div>
-    <svg id="m-planet-graph" aria-label="エージェントとメールの図"></svg>
+    <svg id="m-planet-graph" aria-label="Agents and their mail"></svg>
   </section>
 </main>
 
-<nav class="m-nav" aria-label="メニュー">
+<nav class="m-nav" aria-label="Menu">
   <button type="button" class="m-nav-btn on" data-tab="agents">
     <span class="m-nav-label">AGENTS</span>
     <span id="m-badge-agents" class="m-badge" hidden></span>

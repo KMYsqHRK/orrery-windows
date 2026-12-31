@@ -1,11 +1,15 @@
-"""Mail between paired PCs: the listener, and the loop that delivers.
+"""Mail between paired PCs, and a view of their agents: the listener, and the loop that delivers.
 
-The listener has a port of its own and serves only the two paths below,
-over mutual TLS (host/peers.py). The cockpit's port never serves them, and
-nothing that can reach a terminal is ever on this one.
+The listener has a port of its own and serves only the paths below, over
+mutual TLS (host/peers.py). The cockpit's port never serves them, and
+nothing here types into a terminal.
 
-    GET  /api/peer/agents    who can be written to here
-    POST /api/peer/messages  one message
+    GET  /api/peer/agents              who can be written to here
+    POST /api/peer/messages            one message
+    GET  /api/peer/agents/{name}/view  an agent's conversation and screen
+
+The view is for PCs with full access only ('peer access'). peers.json is read
+for every such request, so access that is taken back ends with the next one.
 
 Delivery is store-and-forward. ``Hub.send`` leaves mail for another PC in
 the outbox; the loop here takes it over whenever that PC answers. A PC that
@@ -28,7 +32,7 @@ import aiohttp
 from aiohttp import web
 
 from host import peers
-from hub.db import Hub, HubError, now as hub_now
+from hub.db import Hub, HubError, check_name, now as hub_now
 
 PROTOCOL = 1
 TICK = 1.0
@@ -39,6 +43,7 @@ REOPEN = 15.0            # The address may not exist yet, e.g. before Tailscale 
 TIMEOUT = aiohttp.ClientTimeout(total=20, connect=8)
 MAX_AGENTS = 500
 MAX_ANSWER = 1 << 20
+MAX_VIEW = MAX_ANSWER - (1 << 16)  # Leaves room for the rest of the answer.
 
 
 class Unreachable(Exception):
@@ -55,6 +60,13 @@ class Busy(Exception):
 
 class Refused(Exception):
     """The other PC will never take this message."""
+
+
+class NoView(Exception):
+    """Why an agent there cannot be viewed, as one word for the page:
+
+    not_paired, no_access, no_such_agent, outdated, offline, untrusted, failed
+    """
 
 
 def log(text: str) -> None:
@@ -77,6 +89,31 @@ def tls_problem(exc: BaseException | None) -> str | None:
             return "it does not accept this PC: join this PC's current code there"
         exc = exc.__cause__ or exc.__context__ or getattr(exc, "os_error", None)
     return None
+
+
+def fit(view: dict, limit: int) -> dict:
+    """The view without its oldest messages, as far as its JSON would be over ``limit``."""
+    messages = view["messages"]
+    room = limit - len(json.dumps(dict(view, messages=[])))
+    keep = 0
+    for message in reversed(messages):
+        room -= len(json.dumps(message)) + 2  # The separator.
+        if room < 0:
+            break
+        keep += 1
+    return dict(view, messages=messages[len(messages) - keep:])
+
+
+def clean(message: dict) -> dict:
+    """A message from another PC with only what the page draws, of the types it expects."""
+    def text(value: object) -> str:
+        return value if isinstance(value, str) else ""
+
+    role, tools = message.get("role"), message.get("tools")
+    return dict(role=role if role in ("user", "system") else "assistant", text=text(message.get("text")),
+                ts=text(message.get("ts")),
+                tools=[dict(name=text(tool.get("name")), summary=text(tool.get("summary")))
+                       for tool in (tools if isinstance(tools, list) else ()) if isinstance(tool, dict)])
 
 
 class Client:
@@ -141,13 +178,38 @@ class Client:
             raise Busy("unexpected answer")
         return [name for name in mail["to"] if name in unknown]
 
+    async def view(self, name: str) -> dict:
+        try:
+            data = await self.request("GET", f"/api/peer/agents/{name}/view")
+        except NotTrusted as exc:
+            raise NoView("untrusted") from exc
+        except Unreachable as exc:
+            raise NoView("offline") from exc
+        except Refused as exc:
+            reason = str(exc)
+            # Before views existed, there was nothing at this path: not even a reason.
+            raise NoView(reason if reason in ("no_access", "no_such_agent")
+                         else "outdated" if reason == "HTTP 404" else "failed") from exc
+        except Busy as exc:
+            raise NoView("failed") from exc
+        if data.get("protocol") != PROTOCOL:
+            raise NoView("outdated")
+        messages, rows = data.get("messages"), data.get("rows")
+        if not (isinstance(messages, list) and all(isinstance(m, dict) for m in messages)
+                and isinstance(rows, list) and all(isinstance(row, str) for row in rows)
+                and isinstance(data.get("status"), str) and isinstance(data.get("activity"), str)):
+            raise NoView("failed")
+        return dict(supported=bool(data.get("supported")), messages=[clean(m) for m in messages], rows=rows,
+                    status=data["status"], activity=data["activity"])
+
 
 class PeerLink:
     def __init__(self, hub: Hub, *, tick: float = TICK, roster: float = ROSTER,
                  first_delay: float = FIRST_DELAY, max_delay: float = MAX_DELAY,
-                 expire: float = EXPIRE, reopen: float = REOPEN, roster_here=None):
-        """``roster_here`` returns the names (lower case) in this host's roster."""
-        self.hub, self.roster_here = hub, roster_here
+                 expire: float = EXPIRE, reopen: float = REOPEN, roster_here=None, view_here=None):
+        """``roster_here`` returns the names (lower case) in this host's roster;
+        ``await view_here(name)`` what there is to see of one, or KeyError."""
+        self.hub, self.roster_here, self.view_here = hub, roster_here, view_here
         self.tick, self.roster, self.reopen = tick, roster, reopen
         self.first_delay, self.max_delay, self.expire = first_delay, max_delay, expire
         # Fixed now, like the manager's own files.
@@ -215,7 +277,8 @@ class PeerLink:
         for path in self.files:
             try:
                 stat = path.stat()
-                out.append((stat.st_mtime_ns, stat.st_size))
+                # Every save is a new file; "mail" and "full" are of the same size.
+                out.append((stat.st_mtime_ns, stat.st_size, stat.st_ino))
             except FileNotFoundError:
                 out.append(None)
         return tuple(out)
@@ -268,6 +331,7 @@ class PeerLink:
         app = web.Application(middlewares=[self.guard], client_max_size=1 << 20)
         app.router.add_get("/api/peer/agents", self.get_agents)
         app.router.add_post("/api/peer/messages", self.post_message)
+        app.router.add_get("/api/peer/agents/{name}/view", self.get_view)
         runner = web.AppRunner(app, access_log=None, shutdown_timeout=2.0)
         await runner.setup()
         try:
@@ -297,9 +361,22 @@ class PeerLink:
 
     def peer_of(self, request: web.Request) -> str | None:
         """Who is calling, by the certificate this connection was opened with."""
+        return self.label_in(self.config, request)
+
+    @staticmethod
+    def label_in(config: peers.Config | None, request: web.Request) -> str | None:
         tls = request.transport.get_extra_info("ssl_object") if request.transport else None
         der = tls.getpeercert(True) if tls is not None else None
-        return self.config.label_of(peers.fingerprint(der)) if der and self.config else None
+        return config.label_of(peers.fingerprint(der)) if der and config else None
+
+    def may_operate(self, request: web.Request) -> bool:
+        """Whether the caller has full access at this moment, whatever was read before."""
+        try:
+            config = peers.load(self.files[0])
+        except (peers.PeerError, OSError):
+            return False
+        label = self.label_in(config, request)
+        return label is not None and config.peers[label].access == peers.FULL
 
     async def get_agents(self, request: web.Request) -> web.Response:
         # Names and programs only: a working folder's path is nobody else's business.
@@ -332,6 +409,32 @@ class PeerLink:
         except ValueError as exc:  # HubError, or text that is not valid Unicode.
             return web.json_response(
                 dict(error=str(exc) if isinstance(exc, HubError) else "invalid text"), status=400)
+
+    async def get_view(self, request: web.Request) -> web.Response:
+        # Not 403: that says the PCs are not paired, and that joining again helps.
+        if not self.may_operate(request):
+            return web.json_response(dict(error="no_access"), status=409)
+        try:
+            if self.view_here is None:
+                raise KeyError
+            view = await self.view_here(request.match_info["name"])
+        except KeyError:
+            return web.json_response(dict(error="no_such_agent"), status=404)
+        if not self.may_operate(request):  # Taken back while the conversation was read.
+            return web.json_response(dict(error="no_access"), status=409)
+        return web.json_response(dict(fit(view, MAX_VIEW), protocol=PROTOCOL))
+
+    async def view(self, address: str) -> dict:
+        """What there is to see of an agent on a paired PC, bob@pc2, or NoView."""
+        name, _, label = address.partition("@")
+        client = self.clients.get(label.lower())
+        if client is None:
+            raise NoView("not_paired")
+        try:
+            name = check_name(name)
+        except HubError as exc:
+            raise NoView("no_such_agent") from exc
+        return await client.view(name)
 
     def remote_agents(self) -> list[dict]:
         """The agents in the paired PCs' rosters, for the graph. Empty for a PC

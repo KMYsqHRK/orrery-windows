@@ -2,8 +2,8 @@
 
 const $ = (id) => document.getElementById(id);
 const ACTIVITY = {
-  idle: '待機中', busy: '作業中', attention: '判断待ち', starting: '起動中',
-  stopped: '停止', exited: '終了',
+  idle: 'waiting', busy: 'working', attention: 'needs you', starting: 'starting',
+  stopped: 'stopped', exited: 'exited',
 };
 
 let state = {agents: []};
@@ -48,11 +48,11 @@ function flashCopied(btn, ms = 1200) {
   clearTimeout(btn._copyTimer);
   btn.innerHTML = CHECK_ICON;
   btn.classList.add('copied');
-  btn.title = 'コピーしました';
+  btn.title = 'Copied';
   btn._copyTimer = setTimeout(() => {
     btn.innerHTML = COPY_ICON;
     btn.classList.remove('copied');
-    btn.title = 'エージェント名をコピー';
+    btn.title = 'Copy agent name';
   }, ms);
 }
 
@@ -60,8 +60,8 @@ function makeCopyButton(name) {
   const btn = el('button', {
     type: 'button',
     className: 'm-copy-btn',
-    title: 'エージェント名をコピー',
-    ariaLabel: `${name} をコピー`,
+    title: 'Copy agent name',
+    ariaLabel: `Copy ${name}`,
   });
   btn.innerHTML = COPY_ICON;
   if (copiedCard && same(copiedCard.name, name)) {
@@ -174,7 +174,7 @@ function renderSummary() {
   const box = $('m-summary');
   box.replaceChildren(...[
     el('span', {textContent: `${busy} run · ${idle} wait`}),
-    attn ? el('span', {style: 'color:var(--amber);font-weight:600', textContent: `· ${attn} 要確認`}) : null,
+    attn ? el('span', {style: 'color:var(--amber);font-weight:600', textContent: `· ${attn} need you`}) : null,
   ].filter(Boolean));
   const badgeAgents = $('m-badge-agents');
   badgeAgents.hidden = attn === 0;
@@ -222,7 +222,7 @@ function renderAgents() {
           el('span', {className: 'm-card-name-text', textContent: agent.name}),
           makeCopyButton(agent.name),
           styledPill(agent.program),
-          s === 'attention' ? el('span', {className: 'm-pill attn', textContent: '要確認'}) : null,
+          s === 'attention' ? el('span', {className: 'm-pill attn', textContent: 'needs you'}) : null,
           agent.unread ? el('span', {className: 'm-badge', textContent: String(agent.unread)}) : null,
         ),
         el('div', {className: 'm-card-sub', textContent: subParts.join(' · ')}),
@@ -271,7 +271,7 @@ function renderQuickButtons(attnText) {
   if (sig === quickSig) return;
   quickSig = sig;
   const row = $('m-quick-row');
-  const nodes = [el('span', {className: 'm-quick-label', textContent: '判断待ち'})];
+  const nodes = [el('span', {className: 'm-quick-label', textContent: 'Needs you'})];
   for (const n of nums) {
     const btn = el('button', {
       type: 'button',
@@ -282,8 +282,8 @@ function renderQuickButtons(attnText) {
     nodes.push(btn);
   }
   for (const [label, seq, cls, aria] of [
-    ['↑', '\x1b[A', 'm-qbtn', '上'],
-    ['↓', '\x1b[B', 'm-qbtn', '下'],
+    ['↑', '\x1b[A', 'm-qbtn', 'Up'],
+    ['↓', '\x1b[B', 'm-qbtn', 'Down'],
     ['Enter', '\r', 'm-qbtn', ''],
     ['Esc', '\x1b', 'm-qbtn danger', ''],
   ]) {
@@ -299,7 +299,7 @@ function renderChatHeader() {
   const agent = current();
   const copyBtn = $('m-btn-copy-name');
   if (!agent) {
-    $('m-chat-name').textContent = 'エージェント未選択';
+    $('m-chat-name').textContent = 'No agent selected';
     copyBtn.hidden = true;
     $('m-chat-status').textContent = '';
     $('m-chat-dot').className = 'dot';
@@ -316,7 +316,7 @@ function renderChatHeader() {
   copyBtn.hidden = false;
   if (!copyBtn.classList.contains('copied')) {
     copyBtn.innerHTML = COPY_ICON;
-    copyBtn.setAttribute('aria-label', `${agent.name} をコピー`);
+    copyBtn.setAttribute('aria-label', `Copy ${agent.name}`);
   }
   $('m-chat-status').textContent = ACTIVITY[s] || s;
   $('m-chat-dot').className = `dot ${s}`;
@@ -377,8 +377,8 @@ async function refreshChat(force = false) {
         box.append(el('p', {
           className: 'm-empty',
           textContent: data.supported
-            ? 'まだ会話履歴がありません。\n下の欄からプロンプトを送るか、「画面」タブでライブ表示を確認できます。'
-            : 'このエージェントは履歴ビュー未対応です。「画面」タブで確認してください。',
+            ? 'No conversation yet.\nSend a prompt below, or see the live screen in the Screen tab.'
+            : 'No history view for this agent. See the Screen tab.',
         }));
         return;
       }
@@ -400,7 +400,7 @@ async function refreshChat(force = false) {
           det.addEventListener('toggle', () => {
             if (det.open) openTools.add(tkey); else openTools.delete(tkey);
           });
-          det.append(el('summary', {textContent: `ツール (${m.tools.length}件)`}));
+          det.append(el('summary', {textContent: `Tools (${m.tools.length})`}));
           const ul = el('ul');
           for (const t of m.tools) {
             ul.append(el('li', {}, el('code', {textContent: t.name}), t.summary ? ` ${t.summary}` : ''));
@@ -417,14 +417,14 @@ async function refreshChat(force = false) {
     const pre = $('m-screen');
     try {
       const data = await api('GET', `/api/agents/${encodeURIComponent(agent.name)}/screen`);
-      const text = (data.rows || []).join('\n').trimEnd() || '(画面出力なし)';
+      const text = (data.rows || []).join('\n').trimEnd() || '(the screen is empty)';
       const sig = `${agent.name}:${text}`;
       if (!force && sig === screenSig) return;
       screenSig = sig;
       pre.textContent = text;
       if (pinnedBottom || force) scrollToBottom(pre);
     } catch (_) {
-      pre.textContent = '(起動していません)';
+      pre.textContent = '(not running)';
     }
   }
 }

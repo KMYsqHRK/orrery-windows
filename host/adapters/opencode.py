@@ -195,8 +195,8 @@ class OpenCodeAdapter(AgentAdapter):
     }
     exe_env = "ORRERY_OPENCODE"
     supports_model = True
-    model_placeholder = "モデルを探す・名前を入力（例: ollama/qwen3:32b）"
-    model_hint = "provider/model 形式。起動後も端末の Ctrl+X M で変更できます。"
+    model_placeholder = "Search models or type a name (e.g. ollama/qwen3:32b)"
+    model_hint = "In the form provider/model. Ctrl+X M in the terminal changes it later."
     supports_history = False
     image_paste_key = None
     intercept_ctrl_v = False

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
+import json
 import os
 import socket
 import sqlite3
@@ -21,7 +23,7 @@ from unittest import mock
 
 WINDOWS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WINDOWS))
-from hub import db as hub_db  # noqa: E402
+from hub import cli, db as hub_db  # noqa: E402
 from hub.db import Hub, HubError, POSTMASTER  # noqa: E402
 
 try:
@@ -29,7 +31,7 @@ try:
     import cryptography  # noqa: F401
     from aiohttp import web
     from host import peers, programs
-    from host.peer_link import Busy, Client, NotTrusted, PeerLink, Unreachable
+    from host.peer_link import MAX_VIEW, Busy, Client, NotTrusted, NoView, PeerLink, Refused, Unreachable, fit
 except ImportError:  # pragma: no cover
     peers = None
 
@@ -271,9 +273,19 @@ class Pc:
         with self.here():
             peers.join(*peers.decode(code))
 
+    def allow(self, label: str, access: str) -> None:
+        with self.here():
+            peers.set_access(label, access)
+
+    async def view(self, name: str) -> dict:
+        if name.lower() != "alice":
+            raise KeyError(name)
+        return dict(supported=True, messages=[dict(role="user", text="hello")], rows=["$ "],
+                    status="running", activity="idle")
+
     def start(self) -> None:
         with self.here():
-            self.link = PeerLink(self.hub, tick=0.05, roster=0.5, first_delay=0.1, max_delay=0.3, reopen=0.2)
+            self.link = PeerLink(self.hub, view_here=self.view, tick=0.05, roster=0.5, first_delay=0.1, max_delay=0.3, reopen=0.2)
         self.task = asyncio.get_running_loop().create_task(self.link.run())
 
     async def stop(self) -> None:
@@ -483,6 +495,16 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
                 async with http.get(f"https://127.0.0.1:{self.one.port}/api/peer/agents", ssl=False) as answer:
                     await answer.read()
 
+    async def test_several_pcs_are_all_accepted(self):
+        with self.one.here():
+            code1 = peers.encode(peers.load())
+        self.one.join(self.three.pair())
+        self.three.join(code1)
+        self.one.start()
+        await until(lambda: self.one.link.runner)
+        for pc in (self.two, self.three):
+            self.assertEqual([a["name"] for a in await pc.client(self.one).agents()], ["alice"])
+
     async def test_sender_does_not_talk_to_an_impostor(self):
         await self.connect()
         await self.two.stop()
@@ -562,6 +584,115 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
                 async with http.post(base + "/api/peer/messages", ssl=tls, json=body) as answer:
                     self.assertEqual(answer.status, status)
         self.assertEqual(self.one.hub.inbox("alice"), [])
+
+    async def test_view_needs_full_access(self):
+        await self.connect()
+        client = self.two.client(self.one)
+
+        async def refusal(name="alice"):
+            with self.assertRaises(Refused) as caught:
+                await client.request("GET", f"/api/peer/agents/{name}/view")
+            return str(caught.exception)
+
+        self.assertEqual(await refusal(), "no_access")
+        self.assertEqual(await refusal("nobody"), "no_access")  # Nor does it tell who is here.
+        self.two.allow("pc1", "full")  # What pc2 allows changes nothing on pc1.
+        self.assertEqual(await refusal(), "no_access")
+
+        self.one.allow("pc2", "full")
+        await until(lambda: self.one.link.config.peers["pc2"].access == "full" and self.one.link.runner)
+        view = await client.request("GET", "/api/peer/agents/ALICE/view")
+        self.assertEqual((view["messages"][0]["text"], view["rows"]), ("hello", ["$ "]))
+        self.assertEqual(await refusal("nobody"), "no_such_agent")
+        self.assertEqual(await refusal("..%2Falice"), "no_such_agent")
+
+        # Taking it back counts at once, even before the host takes up the change...
+        self.one.link.reload = mock.AsyncMock()
+        self.one.allow("pc2", "mail")
+        self.assertEqual(self.one.link.config.peers["pc2"].access, "full")
+        self.assertEqual(await refusal(), "no_access")
+        # ...or while the view is being put together.
+        self.one.allow("pc2", "full")
+
+        async def slow(name):
+            self.one.allow("pc2", "mail")
+            return await self.one.view(name)
+
+        with mock.patch.object(self.one.link, "view_here", slow):
+            self.assertEqual(await refusal(), "no_access")
+        self.one.allow("pc2", "full")
+        (self.one.state / "peers.json").write_text("{", encoding="utf-8")
+        self.assertEqual(await refusal(), "no_access")
+
+    async def test_why_an_agent_cannot_be_viewed(self):
+        async def problem(address="alice@pc1"):
+            with self.assertRaises(NoView) as caught:
+                await self.two.link.view(address)
+            return str(caught.exception)
+
+        await self.connect()
+        self.assertEqual(await problem(), "no_access")
+        self.one.allow("pc2", "full")
+        await until(lambda: self.one.link.config.peers["pc2"].access == "full" and self.one.link.runner)
+        view = await self.two.link.view("alice@PC1")
+        self.assertEqual(view, dict(await self.one.view("alice"),
+                                    messages=[dict(role="user", text="hello", ts="", tools=[])]))
+        self.assertEqual(await problem("nobody@pc1"), "no_such_agent")
+        for address in ("..@pc1", "a/b@pc1", "a?b@pc1", "@pc1"):
+            self.assertEqual(await problem(address), "no_such_agent", address)
+        for address in ("alice@pc9", "alice", "alice@"):
+            self.assertEqual(await problem(address), "not_paired", address)
+
+        broken = ({}, dict(view, messages=[None]), dict(view, rows=[1]), dict(view, messages=""),
+                  dict(view, status=None), dict(view, activity={}))
+        for answer in broken:
+            with mock.patch.object(Client, "request", return_value=dict(answer, protocol=1)):
+                self.assertEqual(await problem(), "failed", answer)
+        odd = [dict(role="x y", text=1, ts={}, tools="abc"), dict(role=["user"], tools=[None, dict(name=1, more=2)])]
+        with mock.patch.object(Client, "request", return_value=dict(view, messages=odd, protocol=1)):
+            nothing = dict(role="assistant", text="", ts="")
+            self.assertEqual((await self.two.link.view("alice@pc1"))["messages"],
+                             [dict(nothing, tools=[]), dict(nothing, tools=[dict(name="", summary="")])])
+        with mock.patch.object(Client, "request", return_value=dict(view, protocol=2)):
+            self.assertEqual(await problem(), "outdated")
+        with mock.patch.object(self.one.link, "view_here", side_effect=RuntimeError):
+            self.assertEqual(await problem(), "failed")
+
+        # A host from before views: nothing at the path, and mail goes on.
+        await self.one.stop()
+        with mock.patch.object(PeerLink, "get_view", side_effect=web.HTTPNotFound):
+            self.one.start()
+            await until(lambda: self.one.link.runner)
+            self.assertEqual(await problem(), "outdated")
+            self.two.hub.send("bob", "alice@pc1", "s", "still works")
+            await until(lambda: self.bodies(self.one, "alice"))
+        await self.one.stop()
+        self.assertEqual(await problem(), "offline")
+        with self.one.here():
+            peers.remove("pc2")
+            peers.join(*peers.decode(self.three.pair()))
+        self.one.start()
+        await until(lambda: self.one.link.runner)
+        self.assertEqual(await problem(), "untrusted")
+
+    async def test_view_is_for_the_certificate_with_access(self):
+        self.one.join(self.three.pair())
+        with self.one.here():
+            self.three.join(peers.encode(peers.load()))
+        self.one.allow("pc3", "full")
+        await self.connect()
+        with self.assertRaisesRegex(Refused, "no_access"):
+            await self.two.client(self.one).request("GET", "/api/peer/agents/alice/view")
+        await self.three.client(self.one).request("GET", "/api/peer/agents/alice/view")
+
+    def test_a_long_view_loses_its_oldest_messages(self):
+        messages = [dict(role="user", text=f"{i} " + "あ" * 20_000) for i in range(120)]
+        view = fit(dict(messages=messages, rows=["─" * 300] * 100), MAX_VIEW)
+        self.assertLessEqual(len(json.dumps(view)), MAX_VIEW)
+        self.assertGreater(len(json.dumps(view)), MAX_VIEW - 130_000)
+        self.assertEqual(view["messages"], messages[-len(view["messages"]):])
+        self.assertEqual(fit(dict(messages=messages[:2]), MAX_VIEW)["messages"], messages[:2])
+        self.assertEqual(fit(dict(messages=messages[:2]), 100)["messages"], [])
 
     async def test_unpaired_pc_opens_no_port(self):
         self.three.pair()
@@ -680,6 +811,98 @@ class PairingTest(unittest.TestCase):
             two.hub.close()
 
 
+    def paired(self) -> Path:
+        """pc1, joined with pc2; returns pc1's peers.json."""
+        for pc in ("pc1", "pc2"):
+            self.cli(pc, "pair", "--label", pc, "--ip", "127.0.0.1", "--port", str(free_port()))
+        self.join_again()
+        return self.root / "pc1" / "peers.json"
+
+    def join_again(self, *pair) -> str:
+        """pc1 joins pc2's code by --fingerprint, as a script would."""
+        out = self.cli("pc2", "pair", *pair)
+        mark = next(line.split()[-1] for line in out.splitlines() if line.startswith("Fingerprint"))
+        return self.cli("pc1", "join", out.strip().splitlines()[-1], "--fingerprint", mark)
+
+    def at_keyboard(self, answer: str, *args) -> tuple[int, str]:
+        """Run a peer command on pc1 with a person answering its question."""
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", write_through=True)
+        env = dict(ORRERY_WIN_STATE=str(self.root / "pc1"))
+        with (mock.patch.dict(os.environ, env), mock.patch.object(sys, "stdout", out),
+              mock.patch.object(sys, "stderr", out), mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: True)),
+              mock.patch("builtins.input", return_value=answer)):
+            code = cli.main(["--db", str(self.root / "pc1" / "hub.db"), "peer", *args])
+        return code, out.buffer.getvalue().decode("utf-8")
+
+    def test_access_needs_a_person(self):
+        path = self.paired()
+        access = lambda: json.loads(path.read_text(encoding="utf-8"))["peers"]["pc2"]["access"]
+        self.assertEqual(access(), "mail")
+        self.assertIn("mail only", self.cli("pc1", "status", code=1))
+        self.assertIn("not confirmed", self.cli("pc1", "access", "pc2", "full", code=1))  # Nobody there.
+        self.assertEqual(self.at_keyboard("n", "access", "pc2", "full")[0], 1)
+        self.assertEqual(access(), "mail")
+        code, said = self.at_keyboard("y", "access", "PC2", "full")
+        self.assertEqual((code, access()), (0, "full"))
+        self.assertIn("run commands on this PC", said)
+        self.assertIn("full access here", self.cli("pc1", "status", code=1))
+        self.cli("pc1", "access", "pc2", "mail")  # Taking it back asks nothing.
+        self.assertEqual(access(), "mail")
+        self.cli("pc1", "access", "pc3", "mail", code=1)
+        self.cli("pc1", "access", "pc2", "all", code=2)
+
+    def test_unclear_access_is_mail_only(self):
+        path = self.paired()
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for value in (None, "FULL", True, ["full"], "everything"):
+            data["peers"]["pc2"]["access"] = value
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.subTest(value=value):
+                self.assertEqual(peers.load(path).peers["pc2"].access, "mail")
+        del data["peers"]["pc2"]["access"]  # Written by an older version.
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(peers.load(path).peers["pc2"].access, "mail")
+
+    def test_joining_again_keeps_the_access(self):
+        path = self.paired()
+        access = lambda: {label: peer.access for label, peer in peers.load(path).peers.items()}
+        self.at_keyboard("y", "access", "pc2", "full")
+        self.assertIn("keeps full access", self.join_again())
+        self.join_again("--label", "laptop")  # The same certificate under a new name.
+        self.assertEqual(access(), {"laptop": "full"})
+        code = self.cli("pc2", "pair", "--renew").strip().splitlines()[-1]
+        status, said = self.at_keyboard("y", "join", code)
+        self.assertIn("keeps full access", said)
+        self.assertEqual((status, access()), (0, {"laptop": "full"}))
+        # A new certificate nobody looked at does not inherit it.
+        said = self.join_again("--renew")
+        self.assertNotIn("keeps full access", said)
+        self.assertIn("will have mail only", said)
+        self.assertEqual(access(), {"laptop": "mail"})
+        self.assertNotIn("will have mail only", self.join_again())  # Nothing is lost this time.
+
+    def test_a_pc_does_not_take_over_the_access_of_another(self):
+        def peer(sha256, access="mail"):
+            return peers.Peer("127.0.0.1", 1, "", sha256, "", access)
+
+        config = peers.load(self.paired())
+        config.peers = {"pc2": peer("a" * 64, "full"), "pc3": peer("b" * 64)}
+        # pc3, known and mail only, joins under the name of pc2, even with a person confirming.
+        self.assertEqual(peers.access_after_join(config, "pc2", peer("b" * 64), True), "mail")
+        self.assertEqual(peers.access_after_join(config, "pc2", peer("a" * 64), False), "full")
+
+    def test_access_change_is_noticed_within_one_clock_tick(self):
+        path = self.paired()
+        link = mock.Mock(files=[path])
+        before, times = PeerLink.stamp(link), path.stat()
+        with mock.patch.dict(os.environ, ORRERY_WIN_STATE=str(path.parent)):
+            peers.set_access("pc2", "full")
+            with self.assertRaises(peers.PeerError):
+                peers.set_access("pc2", "all")
+        os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
+        self.assertNotEqual(PeerLink.stamp(link), before)
+
+
 @unittest.skipUnless(sys.platform == "win32" and peers is not None, "needs Windows, aiohttp and cryptography")
 class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
     """Two whole hosts: mail sent on one types a notice into a real terminal on the other."""
@@ -733,6 +956,42 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await get("/api/state"))[1]["node"], "pc1")
                 session = apps[1][MANAGER].sessions["bob"]
                 await until(lambda: any("READY" in row for row in session.screen_rows()))
+                talk = [dict(role="user", text="hello")]
+                apps[1][MANAGER].get("bob").conversation = "11111111-1111-1111-1111-111111111111"
+                pcs[1].allow("pc1", "full")
+                with (mock.patch("host.adapters.claude.ClaudeAdapter.transcript_path", return_value=Path(tmp)),
+                      mock.patch("host.adapters.claude.ClaudeAdapter.read_history", return_value=talk) as read):
+                    end = time.monotonic() + 15
+                    async with aiohttp.ClientSession() as http:  # As the page asks for it.
+                        while True:  # The listener reopens for the change.
+                            async with http.get(bases[0] + "/api/remote/bob%40pc2/view") as answer:
+                                view = await answer.json()
+                                if answer.status == 200:
+                                    break
+                            self.assertEqual(answer.status, 502)
+                            self.assertIn(view["error"], ("no_access", "offline", "untrusted"))
+                            self.assertLess(time.monotonic(), end)
+                            await asyncio.sleep(0.05)
+                self.assertEqual((view["supported"], view["status"]), (True, "running"))
+                self.assertEqual([m["text"] for m in view["messages"]], ["hello"])
+                self.assertTrue(any("READY" in row for row in view["rows"]))
+                self.assertEqual(read.call_args.kwargs["limit"], 120)
+                self.assertNotIn(str(pcs[1].state), json.dumps(view))  # No paths.
+                # Looking at an agent that never ran leaves no trace.
+                apps[1][MANAGER].create("carol", "claude", str(pcs[1].state))
+                before = apps[1][MANAGER].snapshot()
+                view = await pcs[0].client(pcs[1]).request("GET", "/api/peer/agents/carol/view")
+                self.assertEqual((view["rows"], view["status"], view["activity"]), ([], "stopped", "stopped"))
+                self.assertEqual(apps[1][MANAGER].snapshot(), before)
+                self.assertNotIn("carol", apps[1][MANAGER].sessions)
+
+                async def replaced(agent, limit):  # Removed and made anew while it was read.
+                    apps[1][MANAGER].remove("carol")
+                    apps[1][MANAGER].create("carol", "claude", str(pcs[1].state))
+                    return dict(supported=True, messages=talk)
+
+                with mock.patch("host.server.conversation", replaced), self.assertRaisesRegex(Refused, "no_such"):
+                    await pcs[0].client(pcs[1]).request("GET", "/api/peer/agents/carol/view")
                 session.hook("Stop")  # The stand-in has no prompt of its own to show it is idle.
                 # As the agent's MCP server does: another connection to the same file.
                 pcs[0].hub.send("alice", "bob@pc2", "wake up", "b")

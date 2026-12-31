@@ -72,7 +72,7 @@ window.OrreryGraph = (function () {
         const peers = [...new Set((state.remote_agents || []).map((a) => a.peer))].sort();
         // By name, so that a computer keeps its colour when another one joins.
         const taken = new Set();
-        model.groups = new Map([['', {id: '', label: peers.length ? state.node || 'この PC' : '', color: LOCAL_COLOR, online: true}]]);
+        model.groups = new Map([['', {id: '', label: peers.length ? state.node || 'this PC' : '', color: LOCAL_COLOR, online: true}]]);
         for (const peer of peers) {
           let index = hash(peer) % PEER_COLORS.length;
           for (let i = 0; i < PEER_COLORS.length && taken.has(index); i++) index = (index + 1) % PEER_COLORS.length;
@@ -142,7 +142,7 @@ window.OrreryGraph = (function () {
     const id = `og${++serial}`;
     const nodes = new Map();    // key -> body with its elements
     const clouds = new Map();   // group id -> {anchor, elements}
-    const lines = new Map();    // link id -> path
+    const lines = new Map();    // link id -> line
     const comets = [];
     const pointers = new Map();
     const camera = {k: 1, x: 0, y: 0, ready: false};
@@ -212,8 +212,8 @@ window.OrreryGraph = (function () {
       for (const el of [node.blob, node.specks]) el.classList.toggle('off', !group.online);
       node.el.setAttribute('class', `og-node${agent.off ? ' off' : ''}${agent.work ? ' work' : ''}${agent.ask ? ' ask' : ''}`);
       node.el.style.setProperty('--pc', group.color);
-      const status = agent.ask ? '確認待ち' : agent.work ? '作業中' : agent.off ? (agent.group ? '未接続' : '停止') : agent.group ? '接続中' : '待機中';
-      node.el.setAttribute('aria-label', `${agent.name}、${status}`);
+      const status = agent.ask ? 'needs you' : agent.work ? 'working' : agent.off ? (agent.group ? 'offline' : 'stopped') : agent.group ? 'connected' : 'waiting';
+      node.el.setAttribute('aria-label', `${agent.name}, ${status}`);
       const parts = [
         svg('title', {}, [agent.name, agent.note, agent.model || agent.provider.label, status].filter(Boolean).join(' · ')),
         svg('circle', {class: 'og-hit', r: r * 1.35}),
@@ -287,7 +287,7 @@ window.OrreryGraph = (function () {
         const cloud = clouds.get(group.id);
         cloud.anchor = anchor;
         cloud.pull = .035 * Math.min(1, 3 / Math.sqrt(count.get(group.id)));  // A crowd needs room.
-        cloud.label.textContent = group.label && (group.online ? group.label : `${group.label}（未接続）`);
+        cloud.label.textContent = group.label && (group.online ? group.label : `${group.label} (offline)`);
         cloud.label.style.fill = `rgb(${group.color})`;
         cloud.label.classList.toggle('off', !group.online);
       });
@@ -345,11 +345,6 @@ window.OrreryGraph = (function () {
 
     // Drawing ...............................................................
 
-    function curve(a, b) {
-      const x = b.dx - a.dx, y = b.dy - a.dy;
-      return {x: (a.dx + b.dx) / 2 - y * .14, y: (a.dy + b.dy) / 2 + x * .14};
-    }
-
     function draw(now) {
       const drift = still.matches ? 0 : size.drift, t = now / 1000;
       const tops = new Map();
@@ -382,12 +377,11 @@ window.OrreryGraph = (function () {
           continue;
         }
         if (!line) {
-          line = svg('path', {class: 'og-link', 'data-a': link.a, 'data-b': link.b});
+          line = svg('line', {class: 'og-link', 'data-a': link.a, 'data-b': link.b});
           layer.links.append(line);
           lines.set(linkId, line);
         }
-        const c = curve(a, b);
-        line.setAttribute('d', `M${a.dx.toFixed(1)} ${a.dy.toFixed(1)}Q${c.x.toFixed(1)} ${c.y.toFixed(1)} ${b.dx.toFixed(1)} ${b.dy.toFixed(1)}`);
+        for (const [name, value] of [['x1', a.dx], ['y1', a.dy], ['x2', b.dx], ['y2', b.dy]]) line.setAttribute(name, value.toFixed(1));
         line.style.opacity = (.12 + .5 * life * life).toFixed(3);
       }
       for (const [linkId, line] of lines) if (!model.links.has(linkId)) { line.remove(); lines.delete(linkId); }
@@ -402,15 +396,11 @@ window.OrreryGraph = (function () {
       if (!a || !b || t >= 1.6) { comet.el.remove(); return false; }
       if (t < 0) return true;
       comet.el.style.display = '';
-      const at = (u) => {
-        const c = curve(a, b), v = 1 - u;
-        return [v * v * a.dx + 2 * v * u * c.x + u * u * b.dx, v * v * a.dy + 2 * v * u * c.y + u * u * b.dy];
-      };
+      const at = (u) => [a.dx + (b.dx - a.dx) * u, a.dy + (b.dy - a.dy) * u];
       const ease = (u) => { const v = clamp(u, 0, 1); return v * v * (3 - 2 * v); };
       const [x, y] = at(ease(t));
-      let tail = '';
-      for (let i = 0; i <= 6; i++) tail += `${i ? 'L' : 'M'}${at(ease(t - i * .035)).map((v) => v.toFixed(1)).join(' ')}`;
-      comet.tail.setAttribute('d', tail);
+      const [endX, endY] = at(ease(t - .21));
+      comet.tail.setAttribute('d', `M${x.toFixed(1)} ${y.toFixed(1)}L${endX.toFixed(1)} ${endY.toFixed(1)}`);
       comet.head.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
       comet.head.style.opacity = comet.tail.style.opacity = t < 1 ? 1 : 0;
       const wave = clamp((t - .95) / .6, 0, 1);  // A ripple where it arrives.
@@ -632,7 +622,7 @@ window.OrreryGraph = (function () {
     box.replaceChildren(...groups.map((group) => {
       const item = document.createElement('span'), dot = document.createElement('i');
       dot.style.background = `rgb(${group.color})`;
-      item.append(dot, group.online ? group.label : `${group.label}（未接続）`);
+      item.append(dot, group.online ? group.label : `${group.label} (offline)`);
       return item;
     }));
   }

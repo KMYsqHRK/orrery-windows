@@ -44,7 +44,7 @@ sys.path.insert(0, str(WINDOWS))
 from hub.db import HubError  # noqa: E402
 from host import __version__, adapters, folders, portraits, programs  # noqa: E402
 from host.dispatcher import Dispatcher  # noqa: E402
-from host.peer_link import PeerLink  # noqa: E402
+from host.peer_link import NoView, PeerLink  # noqa: E402
 from host.sessions import Manager  # noqa: E402
 
 WEB = WINDOWS / "web"
@@ -53,24 +53,25 @@ ICONS = REPO / "bridge" / "assets"
 PORTRAITS = portraits.PORTRAITS  # Licenses per image: CREDITS.md.
 MODELS_EVERY = 3600.0  # Seconds until the CLIs are asked for their models again,
 MODELS_RETRY = 600.0   # or until one that could not tell is.
+VIEW_MESSAGES = 120    # Of a conversation, for a paired PC.
 MANAGER = web.AppKey("manager", Manager)
 SETTINGS = web.AppKey("settings", dict)
 TOKEN_COOKIE = "orrery_token"
 TOKEN_MAX_AGE = 30 * 24 * 60 * 60
 WILDCARD_HOSTS = frozenset({"0.0.0.0", "::", "[::]"})
 AUTH_REQUIRED_HTML = (
-    "<!doctype html><html lang='ja'><head><meta charset='utf-8'>"
+    "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-    "<title>ORRERY · 認証が必要です</title>"
+    "<title>ORRERY · Sign-in required</title>"
     "<style>body{background:#0b0d11;color:#ece5d6;font-family:system-ui,sans-serif;"
     "display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px}"
     "main{max-width:460px;background:#111419;border:1px solid rgba(236,229,214,.12);"
     "border-radius:10px;padding:20px 22px;line-height:1.7}"
     "h1{margin:0 0 10px;font-size:18px;color:#f2b65a}"
     "code{background:#161a21;padding:2px 6px;border-radius:4px}</style></head>"
-    "<body><main><h1>認証が必要です</h1>"
-    "<p>PC 側の起動ログに表示された <code>?token=...</code> 付きの URL から開いてください。"
-    "一度開くと Cookie に保存され、次回からは通常の URL で入れます。</p></main></body></html>"
+    "<body><main><h1>Sign-in required</h1>"
+    "<p>Open the URL with <code>?token=...</code> that the host printed when it started on the PC. "
+    "It is then kept in a cookie, and the plain URL works from the next time.</p></main></body></html>"
 )
 
 
@@ -391,7 +392,7 @@ async def reorder_agents(request):
 async def pick_folder(request):
     """Open Windows' folder dialog on this desktop; answer with the chosen path or null."""
     if not _is_local_request(request):
-        return error("リモート接続からはフォルダ選択ダイアログを使えません。PC上のパスを直接入力してください。", 409)
+        return error("The folder dialog opens only on the PC itself. Type the path of a folder on that PC.", 409)
     settings = request.app[SETTINGS]
     if settings["picking"]:
         return error("a folder dialog is already open", 409)
@@ -451,8 +452,24 @@ async def screen(request):
                                   activity=session.activity, hook=session.hook_state))
 
 
-async def history(request):
+async def conversation(agent, limit: int) -> dict:
     """Structured conversation history from the agent's transcript."""
+    adapter = adapters.find_adapter(agent.program)
+    if adapter is None or not adapter.supports_history:
+        return dict(supported=False, messages=[])
+    if not agent.conversation:
+        return dict(supported=True, messages=[])
+    transcript = adapter.transcript_path(agent.conversation)
+    if transcript is None:
+        return dict(supported=True, messages=[])
+    loop = asyncio.get_running_loop()
+    messages = await loop.run_in_executor(
+        None, lambda: adapter.read_history(agent.conversation, limit=limit, path=transcript)
+    )
+    return dict(supported=True, messages=messages)
+
+
+async def history(request):
     try:
         agent = request.app[MANAGER].get(request.match_info["name"])
     except KeyError:
@@ -461,19 +478,28 @@ async def history(request):
         limit = int(request.query.get("limit", "80"))
     except ValueError:
         return error("limit must be an integer")
-    adapter = adapters.find_adapter(agent.program)
-    if adapter is None or not adapter.supports_history:
-        return web.json_response(dict(supported=False, messages=[]))
-    if not agent.conversation:
-        return web.json_response(dict(supported=True, messages=[]))
-    transcript = adapter.transcript_path(agent.conversation)
-    if transcript is None:
-        return web.json_response(dict(supported=True, messages=[]))
-    loop = asyncio.get_running_loop()
-    messages = await loop.run_in_executor(
-        None, lambda: adapter.read_history(agent.conversation, limit=limit, path=transcript)
-    )
-    return web.json_response(dict(supported=True, messages=messages))
+    return web.json_response(await conversation(agent, limit))
+
+
+async def view_for_peer(manager, name: str) -> dict:
+    """What a paired PC with full access sees of an agent; KeyError if it is not in the roster."""
+    agent = manager.get(name)
+    talk = await conversation(agent, VIEW_MESSAGES)
+    if manager.get(name) is not agent:  # Another one has taken the name meanwhile.
+        raise KeyError(name)
+    # Not manager.session(), which makes one: looking must not change anything here.
+    session = manager.sessions.get(agent.name.lower())
+    if session is None:
+        return dict(talk, rows=[], status="stopped", activity="stopped")
+    return dict(talk, rows=session.screen_rows(), status=session.status, activity=session.activity)
+
+
+async def remote_view(request):
+    """The conversation and screen of an agent on a paired PC; nothing of it is kept here."""
+    try:
+        return web.json_response(await request.app[SETTINGS]["link"].view(request.match_info["name"]))
+    except NoView as exc:
+        return error(str(exc), 502)
 
 
 async def submit_prompt(request):
@@ -644,7 +670,8 @@ async def on_startup(app):
     dispatcher = Dispatcher(app[MANAGER], **settings.get("dispatcher", {}))
     settings["dispatcher_task"] = loop.create_task(dispatcher.run())
     manager = app[MANAGER]
-    link = PeerLink(manager.hub, roster_here=lambda: set(manager.agents), **settings.get("peer_link", {}))
+    link = PeerLink(manager.hub, roster_here=lambda: set(manager.agents),
+                    view_here=lambda name: view_for_peer(manager, name), **settings.get("peer_link", {}))
     settings["link"] = link
     settings["peer_task"] = loop.create_task(link.run())
     settings["tracker_task"] = loop.create_task(track_conversations(app[MANAGER]))
@@ -710,6 +737,7 @@ def make_app(port: int, hub_db: str | None = None, *, builder=None,
     app.router.add_delete("/api/agents/{name}", remove_agent)
     app.router.add_get("/api/agents/{name}/screen", screen)
     app.router.add_get("/api/agents/{name}/history", history)
+    app.router.add_get("/api/remote/{name}/view", remote_view)
     app.router.add_post("/api/agents/{name}/submit", submit_prompt)
     app.router.add_post("/api/agents/{name}/input", send_input)
     app.router.add_post("/api/agents/{name}/interrupt", interrupt_agent)

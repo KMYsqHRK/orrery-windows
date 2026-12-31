@@ -228,7 +228,7 @@ class AgyAdapter(AgentAdapter):
     }
     exe_env = "ORRERY_AGY"
     supports_model = True
-    model_placeholder = "モデルを探す・名前を入力"
+    model_placeholder = "Search models or type a name"
     efforts = ("low", "medium", "high")  # What its models have in common.
     known_efforts = EFFORTS  # The roster is read before `agy models` has answered.
     supports_history = True

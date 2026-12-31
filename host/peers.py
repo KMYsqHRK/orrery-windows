@@ -40,6 +40,8 @@ VALID_DAYS = 365
 RENEW_DAYS = 30          # Warn, and let ``pair`` make a new certificate, this long before the end.
 CODE_PREFIX = "orrery-win-peer1:"
 MAX_CODE = 8192
+# What a paired PC may do here: write mail, or also see and operate the agents.
+MAIL, FULL = "mail", "full"
 
 
 class PeerError(ValueError):
@@ -53,6 +55,7 @@ class Peer:
     cert: str            # PEM
     sha256: str
     expires: str
+    access: str = MAIL
 
 
 @dataclass
@@ -134,7 +137,8 @@ def load(path: Path | None = None) -> Config | None:
             # Derived, not trusted from the file: the pin must be of this very certificate.
             config.peers[check_peer(label)] = Peer(
                 check_ip(row["ip"]), check_port(row["port"]), cert,
-                fingerprint(ssl.PEM_cert_to_DER_cert(cert)), str(row["expires"]))
+                fingerprint(ssl.PEM_cert_to_DER_cert(cert)), str(row["expires"]),
+                FULL if row.get("access") == FULL else MAIL)  # Anything unclear is the lesser one.
         for expires in (config.expires, *(peer.expires for peer in config.peers.values())):
             days_left(expires)  # Raises unless it is a time with a time zone.
     except PeerError:
@@ -224,6 +228,10 @@ def tls_context(peers: list[Peer], *, server: bool, identity: Path | None = None
     context.load_cert_chain(identity or identity_path())
     for peer in peers:
         context.load_verify_locations(cadata=peer.cert)
+    # All these certificates carry the same name, by which OpenSSL looks for an issuer:
+    # with several PCs it would check one's signature with the key of another. This
+    # flag makes it accept a certificate that is itself in the list. The pins still decide.
+    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
     context.pins = frozenset(peer.sha256 for peer in peers)
     return context
 
@@ -312,15 +320,38 @@ def check_join(label: str, peer: Peer) -> Config:
     return config
 
 
-def join(label: str, peer: Peer) -> list[str]:
-    """Register a PC; returns the older names of the same PC, which are dropped."""
+def join(label: str, peer: Peer, *, confirmed: bool = False) -> list[str]:
+    """Register a PC; returns the older names of the same PC, which are dropped.
+
+    It keeps the access it had. A new certificate inherits full access only
+    when a person ``confirmed`` that it is the same PC.
+    """
     config = check_join(label, peer)
     renamed = [old for old, known in config.peers.items() if known.sha256 == peer.sha256 and old != label]
+    peer.access = access_after_join(config, label, peer, confirmed)
     for old in renamed:
         del config.peers[old]
     config.peers[label] = peer
     save(config)
     return renamed
+
+
+def access_after_join(config: Config, label: str, peer: Peer, confirmed: bool) -> str:
+    """The access a PC has once it is joined, from the entries it replaces."""
+    replaced = [known for name, known in config.peers.items() if name == label or known.sha256 == peer.sha256]
+    keeps = replaced and all(known.access == FULL and (confirmed or known.sha256 == peer.sha256)
+                             for known in replaced)
+    return FULL if keeps else MAIL
+
+
+def set_access(label: str, access: str) -> None:
+    if access not in (MAIL, FULL):
+        raise PeerError(f"access is {MAIL} or {FULL}, not {access}")
+    config = load()
+    if config is None or label not in config.peers:
+        raise PeerError(f"{label} is not paired with this PC")
+    config.peers[label].access = access
+    save(config)
 
 
 def remove(label: str) -> None:

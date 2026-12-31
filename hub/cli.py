@@ -13,6 +13,7 @@ Pair with ORRERY on another PC, so that agents can write to ``name@pc2``
     python hub/cli.py peer pair [--label pc1] [--ip 192.168.1.20]
     python hub/cli.py peer join
     python hub/cli.py peer status
+    python hub/cli.py peer access pc2 full|mail
     python hub/cli.py peer remove pc2
 
 ``--as`` registers that name if it is new, so a person can take part too.
@@ -44,6 +45,9 @@ def confirm(question: str) -> bool:
         return input(question).strip().lower() in ("y", "yes")
     except EOFError:  # NUL, for one, calls itself a terminal on Windows.
         return False
+
+
+ACCESS = {"mail": "mail only", "full": "full access"}
 
 
 def ask_code() -> str:
@@ -78,15 +82,37 @@ def peer_command(args, hub: Hub) -> int:
         print(f"Other PC:     {label} ({peer.ip}:{peer.port})")
         print(f"Fingerprint:  {peers.short(peer.sha256)}")
         print("Its agents can then send mail that yours act on: pair only with PCs you trust.")
+        by_hand = args.fingerprint is None
+        if peers.access_after_join(config, label, peer, by_hand) == peers.FULL:
+            print(f"{label} keeps full access: it can run commands on this PC.")
+        elif any(known.access == peers.FULL for name, known in config.peers.items()
+                 if name == label or known.sha256 == peer.sha256):
+            print(f"{label} will have mail only: this does not carry over the full access given before. "
+                  f"To give it again: peer access {label} full")
         if args.fingerprint is not None:
             if args.fingerprint.strip().lower() != peers.short(peer.sha256):
                 raise HubError("the fingerprint is not the same; nothing was changed")
         elif not confirm("Is this the fingerprint the other PC shows? [y/N] "):
             raise HubError("not confirmed; nothing was changed")
-        for old in peers.join(label, peer):
+        for old in peers.join(label, peer, confirmed=by_hand):
             hub.forget_peer(old)
         print(f"Paired with {label}. A running host takes this up by itself. If {label} cannot connect,"
               f" let Windows Firewall accept TCP port {peers.load().port} on this PC.")
+        return 0
+    if args.action == "access":
+        label = args.label.lower()
+        config = peers.load()
+        if config is None or label not in config.peers:
+            raise PeerError(f"{label} is not paired with this PC")
+        if args.access == peers.FULL and config.peers[label].access != peers.FULL:
+            print(f"With full access, {label} can read the conversations and screens of this PC's agents, "
+                  "secrets in them included,\nand can give them instructions and approve what they ask for. "
+                  f"So {label}, or anyone who takes it over,\ncan run commands on this PC.")
+            if not confirm(f"Give {label} full access? [y/N] "):  # On purpose no option that skips this.
+                raise HubError("not confirmed by a person at the keyboard; nothing was changed")
+        peers.set_access(label, args.access)
+        print(f"{label} has {ACCESS[args.access]} on this PC. "
+              f"What this PC may do on {label} is decided over there.")
         return 0
     if args.action == "remove":
         label = args.label.lower()
@@ -126,7 +152,8 @@ def peer_status(peers, hub: Hub) -> int:
     answers, waiting = asyncio.run(ask_all()), hub.outbox_summary()
     for (label, peer), answer in zip(config.peers.items(), answers):
         pending = waiting.get(label, {}).get("pending", 0)
-        print(f"{label} ({peer.ip}:{peer.port}): {answer}; {pending} message(s) waiting; "
+        print(f"{label} ({peer.ip}:{peer.port}): {answer}; it has {ACCESS[peer.access]} here; "
+              f"{pending} message(s) waiting; "
               f"certificate valid until {peer.expires[:10]}")
     if not config.peers:
         print("No other PC is paired: run 'peer join' with its code.")
@@ -168,6 +195,10 @@ def main(argv=None) -> int:
     join.add_argument("code", nargs="?", help="asked for when left out")
     join.add_argument("--fingerprint", help="the fingerprint the other PC shows, instead of being asked")
     action.add_parser("status", help="check the connection to every paired PC")
+    access = action.add_parser("access", help="choose what a paired PC may do on this one")
+    access.add_argument("label")
+    access.add_argument("access", choices=("mail", "full"),
+                        help="mail: write to the agents here; full: also see and operate them")
     remove = action.add_parser("remove", help="stop accepting a PC")
     remove.add_argument("label")
     args = parser.parse_args(argv)
