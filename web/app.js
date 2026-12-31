@@ -839,6 +839,9 @@ $('btn-interrupt').addEventListener('click', () => send(currentView(), {type: 'i
 
 let lastMail = '';
 async function refreshMail() {
+  if (remoteAgents().length && !document.hidden) {
+    api('GET', '/api/remote-mail').then(({mail}) => graph.addRemoteMail(mail)).catch(() => {});
+  }
   const {messages} = await api('GET', '/api/mail/recent?limit=100');
   mailMessages = messages;
   graph.addMail(messages);

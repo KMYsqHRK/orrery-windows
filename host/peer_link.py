@@ -5,10 +5,11 @@ mutual TLS (host/peers.py). The cockpit's port never serves them.
 
     GET  /api/peer/agents              who can be written to here
     POST /api/peer/messages            one message
+    GET  /api/peer/mail                who wrote to whom here lately, for the graph
     GET  /api/peer/agents/{name}/view  an agent's conversation and screen
     POST /api/peer/agents/{name}/act   a prompt, an answer or an interrupt for it
 
-The last two are for PCs with full access only ('peer access'): act types into
+The last three are for PCs with full access only ('peer access'): act types into
 a terminal, so such a PC can run commands here. peers.json is read for every
 such request, so access that is taken back ends with the next one.
 
@@ -32,12 +33,13 @@ import re
 import ssl
 import sys
 import time
+from datetime import datetime, timezone
 
 import aiohttp
 from aiohttp import web
 
 from host import peers
-from hub.db import Hub, HubError, check_name, now as hub_now
+from hub.db import IMPORTANCE, MAX_SUBJECT, Hub, HubError, check_name, now as hub_now
 
 PROTOCOL = 1
 TICK = 1.0
@@ -47,6 +49,9 @@ EXPIRE = 7 * 86400.0
 REOPEN = 15.0            # The address may not exist yet, e.g. before Tailscale is up.
 TIMEOUT = aiohttp.ClientTimeout(total=20, connect=8)
 MAX_AGENTS = 500
+MAIL_EVERY, MAIL_RETRY = 4.0, 30.0  # Mail for the graph, while a page shows it.
+MAIL_AGE = 1800.0        # A line in the graph lasts that long (web/graph.js).
+MAX_MAIL = 100
 MAX_ANSWER = 1 << 20
 MAX_PROMPT = 1 << 16
 MAX_REMEMBERED = 1000    # Operations whose answer is kept for when they come again.
@@ -155,6 +160,21 @@ def clean(message: dict) -> dict:
                        for tool in (tools if isinstance(tools, list) else ()) if isinstance(tool, dict)])
 
 
+def flight(row: object) -> dict | None:
+    """One mail among another PC's agents, as the page takes it, or None if it makes no sense."""
+    try:
+        number, age, subject, to = row["id"], row["age"], row["subject"], row["to"]
+        if (type(number) is not int or type(age) not in (int, float) or not 0 <= age <= 2 * MAIL_AGE
+                or not isinstance(subject, str) or not isinstance(to, list)):
+            return None
+        sender, to = check_name(row["from"]), [check_name(name) for name in to]
+    except (KeyError, TypeError, HubError):
+        return None
+    ts = datetime.fromtimestamp(time.time() - age, timezone.utc).isoformat(timespec="milliseconds")
+    return dict(id=number, sender=sender, to=to, ts=ts, subject=CONTROLS.sub("", subject[:MAX_SUBJECT]),
+                importance=row.get("importance") if row.get("importance") in IMPORTANCE else "normal")
+
+
 REFUSALS = frozenset({"no_access", "no_such_agent", "bad_request", "not_running", "needs_answer", "not_entered",
                       "no_question", "changed", "outdated"})
 NOT_CONNECTED = (aiohttp.ClientConnectorError,
@@ -214,6 +234,13 @@ class Client:
         if not isinstance(rows, list):  # Not "no agents": that would drop all we know of.
             raise Busy("unexpected answer")
         return rows[:MAX_AGENTS]
+
+    async def mail(self) -> list[dict]:
+        """The latest mail among the agents there; Refused without full access or before 1.8.0."""
+        data = await self.request("GET", "/api/peer/mail")
+        if data.get("protocol") != PROTOCOL or not isinstance(data.get("mail"), list):
+            raise Busy("unexpected answer")
+        return [mail for mail in map(flight, data["mail"][-MAX_MAIL:]) if mail]
 
     async def deliver(self, mail: dict) -> list[str]:
         """Returns the recipients the other PC does not know."""
@@ -294,6 +321,9 @@ class PeerLink:
         self.connected: set[str] = set()       # PCs whose last answer was a good one.
         self.there: dict[str, set[str]] = {}   # Per PC, the names in its host's roster.
         self.heard: dict[str, set[str]] = {}   # Per PC, who wrote since its list was last asked for.
+        self.mail: dict[str, list[dict]] = {}  # Per PC, the latest mail among its agents. Never stored.
+        self.mail_tasks: dict[str, asyncio.Task] = {}
+        self.next_mail: dict[str, float] = {}
         # Last problem logged per PC and topic, so that each is logged once.
         self.said: dict[tuple[str, str], str] = {}
         self.next_daily = 0.0
@@ -333,7 +363,8 @@ class PeerLink:
             log(f"{label}: {task.exception()!r}")
 
     async def close(self) -> None:
-        tasks, self.tasks = list(self.tasks.values()), {}
+        tasks = [*self.tasks.values(), *self.mail_tasks.values()]
+        self.tasks, self.mail_tasks = {}, {}
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -372,6 +403,8 @@ class PeerLink:
         self.failures.clear()
         self.next_roster.clear()
         self.connected.clear()
+        self.mail.clear()
+        self.next_mail.clear()
         self.there = {label: names for label, names in self.there.items() if label in clients}
         self.said.clear()
         self.next_open = self.next_daily = 0.0
@@ -400,6 +433,7 @@ class PeerLink:
         app = web.Application(middlewares=[self.guard], client_max_size=1 << 20)
         app.router.add_get("/api/peer/agents", self.get_agents)
         app.router.add_post("/api/peer/messages", self.post_message)
+        app.router.add_get("/api/peer/mail", self.get_mail)
         app.router.add_get("/api/peer/agents/{name}/view", self.get_view)
         app.router.add_post("/api/peer/agents/{name}/act", self.post_act)
         runner = web.AppRunner(app, access_log=None, shutdown_timeout=2.0)
@@ -480,6 +514,18 @@ class PeerLink:
             return web.json_response(
                 dict(error=str(exc) if isinstance(exc, HubError) else "invalid text"), status=400)
 
+    async def get_mail(self, request: web.Request) -> web.Response:
+        label = self.operator(request)
+        if label is None:
+            return web.json_response(dict(error="no_access"), status=409)
+        here = self.roster_here() if self.roster_here else None
+        rows = []
+        for mail in self.hub.mail_among_us(label, MAIL_AGE, MAX_MAIL):
+            to = [name for name in mail["to"] if here is None or name.lower() in here]
+            if to and (here is None or mail["from"].lower() in here):
+                rows.append(dict(mail, to=to))
+        return web.json_response(dict(mail=rows, protocol=PROTOCOL))
+
     async def get_view(self, request: web.Request) -> web.Response:
         # Not 403: that says the PCs are not paired, and that joining again helps.
         if self.operator(request) is None:
@@ -555,6 +601,34 @@ class PeerLink:
         if asked is None:
             raise NotDone("bad_request")
         await client.act(name, asked)
+
+    def remote_mail(self) -> dict[str, list[dict]]:
+        """Per paired PC, the latest mail among its own agents, as far as it lets this PC see it.
+
+        For the graph: what was fetched last, at once. Asking is also what gets
+        it fetched anew, so with no page open nothing is.
+        """
+        now = time.monotonic()
+        for label, client in self.clients.items():
+            if label in self.connected and label not in self.mail_tasks and now >= self.next_mail.get(label, 0.0):
+                self.mail_tasks[label] = asyncio.get_running_loop().create_task(self.fetch_mail(label, client))
+        return {label: [dict(id=m["id"], sender=f"{m['sender']}@{label}", ts=m["ts"], subject=m["subject"],
+                             recipients=", ".join(f"{name}@{label}" for name in m["to"]), importance=m["importance"])
+                        for m in mails] for label, mails in self.mail.items()}
+
+    async def fetch_mail(self, label: str, client: Client) -> None:
+        wait = MAIL_RETRY
+        try:
+            self.mail[label] = await client.mail()
+            wait = MAIL_EVERY
+        except Refused:  # No longer ours to see, or never was.
+            self.mail.pop(label, None)
+        except (Unreachable, Busy):
+            pass
+        finally:
+            if self.mail_tasks.get(label) is asyncio.current_task():  # Else the pairing changed.
+                del self.mail_tasks[label]
+                self.next_mail[label] = time.monotonic() + wait
 
     def remote_agents(self) -> list[dict]:
         """The agents in the paired PCs' rosters, for the graph. Empty for a PC

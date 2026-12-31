@@ -430,6 +430,9 @@ async function refreshChat(force = false) {
 }
 
 async function refreshMail() {
+  if ((state.remote_agents || []).length && !document.hidden) {
+    api('GET', '/api/remote-mail').then(({mail}) => graph.addRemoteMail(mail)).catch(() => {});
+  }
   try {
     const data = await api('GET', '/api/mail/recent?limit=80');
     mailMessages = data.messages || [];

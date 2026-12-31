@@ -605,6 +605,10 @@ async def mail_recent(request):
     return web.json_response(dict(messages=request.app[MANAGER].hub.recent(limit=limit)))
 
 
+async def remote_mail(request):
+    return web.json_response(dict(mail=request.app[SETTINGS]["link"].remote_mail()))
+
+
 async def register_agy(request):
     loop = asyncio.get_running_loop()
     try:
@@ -783,6 +787,7 @@ def make_app(port: int, hub_db: str | None = None, *, builder=None,
     app.router.add_post("/api/agents/{name}/interrupt", interrupt_agent)
     app.router.add_post("/api/hook", hook)
     app.router.add_get("/api/mail/recent", mail_recent)
+    app.router.add_get("/api/remote-mail", remote_mail)
     app.router.add_post("/api/agy/register-hub", register_agy)
     app.router.add_get("/ws/{name}", terminal)
     app.router.add_static("/web/", WEB)
