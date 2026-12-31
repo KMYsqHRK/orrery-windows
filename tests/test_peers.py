@@ -1184,7 +1184,8 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((view["supported"], view["status"]), (True, "running"))
                 self.assertEqual([m["text"] for m in view["messages"]], ["hello"])
                 self.assertTrue(any("READY" in row for row in view["rows"]))
-                self.assertEqual(read.call_args.kwargs["limit"], 120)
+                # The host here reads it too, with a limit of its own, to find the model.
+                self.assertIn(120, [call.kwargs["limit"] for call in read.call_args_list])
                 self.assertNotIn(str(pcs[1].state), json.dumps(view))  # No paths.
                 async with aiohttp.ClientSession(headers={"X-Orrery": "1"}) as http:
                     act = bases[0] + "/api/remote/bob%40pc2/act"
