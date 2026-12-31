@@ -485,6 +485,16 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
                 async with http.get(f"https://127.0.0.1:{self.one.port}/api/peer/agents", ssl=False) as answer:
                     await answer.read()
 
+    async def test_several_pcs_are_all_accepted(self):
+        with self.one.here():
+            code1 = peers.encode(peers.load())
+        self.one.join(self.three.pair())
+        self.three.join(code1)
+        self.one.start()
+        await until(lambda: self.one.link.runner)
+        for pc in (self.two, self.three):
+            self.assertEqual([a["name"] for a in await pc.client(self.one).agents()], ["alice"])
+
     async def test_sender_does_not_talk_to_an_impostor(self):
         await self.connect()
         await self.two.stop()

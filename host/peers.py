@@ -228,6 +228,10 @@ def tls_context(peers: list[Peer], *, server: bool, identity: Path | None = None
     context.load_cert_chain(identity or identity_path())
     for peer in peers:
         context.load_verify_locations(cadata=peer.cert)
+    # All these certificates carry the same name, by which OpenSSL looks for an issuer:
+    # with several PCs it would check one's signature with the key of another. This
+    # flag makes it accept a certificate that is itself in the list. The pins still decide.
+    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
     context.pins = frozenset(peer.sha256 for peer in peers)
     return context
 
