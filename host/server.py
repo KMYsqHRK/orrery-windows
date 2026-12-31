@@ -490,8 +490,10 @@ async def view_for_peer(manager, name: str) -> dict:
     # Not manager.session(), which makes one: looking must not change anything here.
     session = manager.sessions.get(agent.name.lower())
     if session is None:
-        return dict(talk, rows=[], status="stopped", activity="stopped")
-    return dict(talk, rows=session.screen_rows(), status=session.status, activity=session.activity)
+        return dict(talk, rows=[], status="stopped", activity="stopped", question="", seen="")
+    question, seen = session.question()
+    return dict(talk, rows=session.screen_rows(), status=session.status, activity=session.activity,
+                question=question, seen=seen)
 
 
 async def remote_view(request):
@@ -511,7 +513,7 @@ async def act_for_peer(manager, name: str, operation: dict) -> str | None:
     if operation["kind"] == "submit":
         return await session.submit(session.owner, operation["text"], careful=True)
     if operation["kind"] == "answer":
-        return await session.answer(operation["key"])
+        return await session.answer(operation["key"], operation["seen"])
     await session.interrupt(session.owner)
     return None
 

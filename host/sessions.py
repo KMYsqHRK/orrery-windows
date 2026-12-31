@@ -8,6 +8,7 @@ agents.json; terminals themselves end with the host.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -151,6 +152,7 @@ class Session:
         self.last_input = 0.0
         self.last_submit = 0.0
         self.enters: deque[float] = deque(maxlen=20)  # When Enter was typed, by anyone.
+        self.keys = 0  # How often something was typed, by anyone.
         self.rows, self.cols = 30, 120
 
     def start(self, launch: programs.Launch, cwd: str, rows: int, cols: int) -> None:
@@ -219,6 +221,8 @@ class Session:
                 self.last_input = time.time()
             if "\r" in data:
                 self.enters.append(time.time())
+            if typed(data):
+                self.keys += 1
             try:
                 self.proc.write(data)
             except (EOFError, OSError):
@@ -260,6 +264,17 @@ class Session:
         """A question is on the screen at this moment (``activity`` may be a second old)."""
         return activity.screen_state(self.program, self.screen_rows()) == "dialog"
 
+    def question(self) -> tuple[str, str]:
+        """The question on the screen and a mark that tells it from any other, or two empty texts.
+
+        The next question may read just the same, so the mark also changes with every key typed.
+        """
+        if self.status != "running" or not self.asking():
+            return "", ""
+        rows = self.screen_rows()
+        text = activity.dialog_excerpt(rows, program=self.program) or "\n".join(rows).strip()
+        return text, hashlib.sha256(f"{self.started_ts} {self.keys} {text}".encode("utf-8", "replace")).hexdigest()
+
     async def submit(self, viewer, text: str, *, careful: bool = False) -> str | None:
         """A finished prompt from the composer: the text, then Enter.
 
@@ -293,14 +308,16 @@ class Session:
             finally:
                 self.injecting = False
 
-    async def answer(self, key: str) -> str | None:
-        """One key for the question on the screen; returns why it was not typed, or None."""
+    async def answer(self, key: str, seen: str) -> str | None:
+        """One key for the question that was ``seen`` (its mark); returns why it was not typed, or None."""
         async with self.inject_lock:
             if self.status != "running":
                 return "not_running"
-            if not self.asking():
-                return "no_question"
+            mark = self.question()[1]
+            if mark != seen:
+                return "changed" if mark else "no_question"
             self.write(key)
+            self.keys += 1  # Arrows and Esc are no typing to write().
             return None
 
     async def interrupt(self, viewer) -> None:

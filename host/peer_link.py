@@ -80,6 +80,7 @@ class NotDone(Exception):
     needs_answer   a question is on the screen, and Enter would answer it
     not_entered    the same, but the text was typed already
     no_question    there is nothing to answer
+    changed        the question is not the one that was seen, or something was typed since
     unknown        it may have been done: the answer got lost
     """
 
@@ -123,7 +124,9 @@ def operation(data: object) -> dict | None:
         text = CONTROLS.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
         return dict(id=data["id"], kind=kind, text=text) if text.strip() else None
     if kind == "answer" and isinstance(key, str) and ANSWER.match(key):
-        return dict(id=data["id"], kind=kind, key=key)
+        seen = data.get("seen")  # The mark of the question, from the view.
+        return (dict(id=data["id"], kind=kind, key=key, seen=seen)
+                if isinstance(seen, str) and 0 < len(seen) <= 64 else None)
     return dict(id=data["id"], kind=kind) if kind == "interrupt" else None
 
 
@@ -153,7 +156,7 @@ def clean(message: dict) -> dict:
 
 
 REFUSALS = frozenset({"no_access", "no_such_agent", "bad_request", "not_running", "needs_answer", "not_entered",
-                      "no_question"})
+                      "no_question", "changed"})
 NOT_CONNECTED = (aiohttp.ClientConnectorError,
                  *filter(None, [getattr(aiohttp, "ConnectionTimeoutError", None)]))  # Since aiohttp 3.10.
 
@@ -242,7 +245,10 @@ class Client:
                 and isinstance(data.get("status"), str) and isinstance(data.get("activity"), str)):
             raise NoView("failed")
         return dict(supported=bool(data.get("supported")), messages=[clean(m) for m in messages], rows=rows,
-                    status=data["status"], activity=data["activity"])
+                    status=data["status"], activity=data["activity"],
+                    # 1.6.0 has no marks: it can be viewed but not operated.
+                    operable=isinstance(data.get("seen"), str),
+                    **{name: value if isinstance(value := data.get(name), str) else "" for name in ("question", "seen")})
 
 
     async def act(self, name: str, operation: dict) -> None:

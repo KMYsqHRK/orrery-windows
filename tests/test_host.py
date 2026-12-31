@@ -939,9 +939,10 @@ class RemoteAccessTest(unittest.TestCase):
             written, ask = [], "\x1b[2J\x1b[HDo you want to proceed?\r\n\u276f 1. Yes\r\n  2. No"
             session.proc = mock.Mock(write=written.append)
             self.assertEqual(await session.submit(None, "hi", careful=True), "not_running")
-            self.assertEqual(await session.answer("1"), "not_running")
+            self.assertEqual(session.question(), ("", ""))
+            self.assertEqual(await session.answer("1", "x"), "not_running")
             session.status = "running"
-            self.assertEqual(await session.answer("1"), "no_question")
+            self.assertEqual(await session.answer("1", "x"), "no_question")
             self.assertEqual(written, [])
             with mock.patch.object(sess_mod, "ENTER_DELAY", 0.05):
                 self.assertIsNone(await session.submit(None, "hi", careful=True))
@@ -957,8 +958,25 @@ class RemoteAccessTest(unittest.TestCase):
                 written.clear()
                 self.assertEqual(await session.submit(None, "hi", careful=True), "needs_answer")
                 self.assertEqual(written, [])
-                self.assertIsNone(await session.answer("1"))
-                self.assertEqual(written, ["1"])
+                text, seen = session.question()
+                self.assertIn("proceed?", text)
+                session.activity = "busy"  # Old by a second: the screen counts.
+                self.assertEqual(await session.answer("1", "x"), "changed")
+                self.assertEqual(session.question()[1], seen)
+                session.write("\x1b[5;1R")  # A terminal's own answer is no one typing.
+                written.clear()
+                self.assertIsNone(await session.answer("\x1b[B", seen))
+                self.assertEqual(await session.answer("1", seen), "changed")  # Even if it looks the same.
+                self.assertEqual(await session.answer("1", session.question()[1]), None)
+                self.assertEqual(written, ["\x1b[B", "1"])
+                seen = session.question()[1]
+                session.stream.feed(ask.replace("proceed", "delete it"))
+                self.assertEqual(await session.answer("1", seen), "changed")
+                seen = session.question()[1]
+                session.write("2")  # Someone there answers first.
+                self.assertEqual(await session.answer("1", seen), "changed")
+                self.assertEqual(written, ["\x1b[B", "1", "2"])
+                written[:] = ["1"]
                 await session.submit(None, "hi")  # In front of the terminal nothing changes.
                 self.assertEqual(written, ["1", "hi", "\r"])
 

@@ -286,7 +286,7 @@ class Pc:
         if name.lower() != "alice":
             raise KeyError(name)
         return dict(supported=True, messages=[dict(role="user", text="hello")], rows=["$ "],
-                    status="running", activity="idle")
+                    status="running", activity="idle", operable=True, question="", seen="")
 
     async def act(self, name: str, asked: dict) -> str | None:
         if name != "alice":
@@ -648,6 +648,9 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
         view = await self.two.link.view("alice@PC1")
         self.assertEqual(view, dict(await self.one.view("alice"),
                                     messages=[dict(role="user", text="hello", ts="", tools=[])]))
+        old = {name: value for name, value in view.items() if name not in ("operable", "question", "seen")}
+        with mock.patch.object(Client, "request", return_value=dict(old, protocol=1)):  # 1.6.0
+            self.assertEqual(await self.two.link.view("alice@pc1"), dict(old, operable=False, question="", seen=""))
         self.assertEqual(await problem("nobody@pc1"), "no_such_agent")
         for address in ("..@pc1", "a/b@pc1", "a?b@pc1", "@pc1"):
             self.assertEqual(await problem(address), "no_such_agent", address)
@@ -774,11 +777,11 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
     def test_what_may_be_asked_for(self):
         self.assertEqual(operation(prompt(text="a\r\nb\x1b[201~\r\x03\tc\x9b"))["text"], "a\nb[201~\n\tc")
         for key in ("1", "y", "\r", "\x1b", "\x1b[A"):
-            self.assertEqual(operation(prompt(kind="answer", key=key))["key"], key)
+            self.assertEqual(operation(prompt(kind="answer", key=key, seen="s"))["key"], key)
         self.assertEqual(set(operation(prompt(kind="interrupt", more="x"))), {"id", "kind"})
         for bad in (None, [], {}, prompt(id=5), prompt(id="short"), prompt(id="x" * 16 + "\n"), prompt(kind="exit"),
-                    prompt(text=" \x1b"), prompt(text=5), prompt(text="x" * 65537), prompt(kind="answer"),
-                    *(prompt(kind="answer", key=key) for key in ("1\r", "", "x", "\x03", "\x1b[Z", "\x1b[A\r", 1))):
+                    prompt(text=" \x1b"), prompt(text=5), prompt(text="x" * 65537), prompt(kind="answer", key="1"), prompt(kind="answer", key="1", seen=""),
+                    *(prompt(kind="answer", key=key, seen="s") for key in ("1\r", "", "x", "\x03", "\x1b[Z", "\x1b[A\r", 1))):
             self.assertIsNone(operation(bad), bad)
 
     async def test_view_is_for_the_certificate_with_access(self):
@@ -1088,7 +1091,7 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                     async with http.post(act, json=prompt(text="from afar")) as answer:
                         self.assertEqual(await answer.json(), dict(ok=True))
                     await until(lambda: any("GOT FROM AFAR" in row for row in session.screen_rows()))
-                    async with http.post(act, json=prompt(kind="answer", key="1")) as answer:
+                    async with http.post(act, json=prompt(kind="answer", key="1", seen="s")) as answer:
                         self.assertEqual((answer.status, await answer.json()), (502, dict(error="no_question")))
                     async with http.post(act, json=prompt(), headers={"X-Orrery": "0"}) as answer:
                         self.assertEqual(answer.status, 403)
