@@ -37,6 +37,8 @@ OPENCODE_BUSY = re.compile(r"esc (?:again to )?interrupt", re.IGNORECASE)
 OPENCODE_WORKING = re.compile(r"^\s*[⬝■]{3,}")
 OPENCODE_PANEL = re.compile(r"^\s*┃ ?")
 PANEL_ROWS = 6
+# The keys a question names in the last rows of its panel; on a narrow screen these are what is left of them.
+PANEL_KEYS = re.compile(r"⇆|↑↓|\besc\b|\benter (?:submit|confirm|toggle)\b", re.IGNORECASE)
 OPENCODE_RULE = re.compile(r"^\s*╹▀{8,}")
 OPENCODE_FOOTER = re.compile(r"ctrl\+p\s+commands|shift\+tab\s+agents", re.IGNORECASE)
 
@@ -191,7 +193,8 @@ def opencode_prompt(rows: list[str]) -> bool:
 def opencode_question(rows: list[str]) -> list[str]:
     """The panel OpenCode puts in place of its prompt to ask something, or nothing.
 
-    The prompt has the same bar at its left, but closes with a rule (╹▀▀▀…).
+    The prompt has the same bar at its left, but closes with a rule (╹▀▀▀…). So do
+    prompts sent earlier and running tools, but those name no keys.
     """
     tail = bottom(rows, len(rows))
     end = next((i for i in range(len(tail) - 1, max(-1, len(tail) - 1 - PANEL_ROWS), -1)
@@ -201,7 +204,7 @@ def opencode_question(rows: list[str]) -> list[str]:
     start = end
     while start and OPENCODE_PANEL.match(tail[start - 1]):
         start -= 1
-    return tail[start:end + 1]
+    return tail[start:end + 1] if PANEL_KEYS.search("\n".join(tail[max(start, end - 3):end + 1])) else []
 
 
 def opencode_db() -> Path:
@@ -271,9 +274,9 @@ def read_opencode_history(conversation: str, *, limit: int = 80, path: Path | No
     parts: dict[str, list[dict]] = {}
     for message, data in _query(
             path, "SELECT message_id, data FROM session_part WHERE session_id = ? AND type IN ('text', 'tool')"
-                  " AND message_id IN (SELECT id FROM session_message WHERE session_id = ?"
+                  " AND message_id IN (SELECT id FROM session_message WHERE session_id = ? AND type = 'assistant'"
                   " ORDER BY seq DESC LIMIT ?) ORDER BY message_id, ordinal",
-            (conversation, conversation, limit * 10)):
+            (conversation, conversation, limit * 5)):
         parts.setdefault(message, []).append(_object(data))
 
     items: list[dict] = []
@@ -284,7 +287,8 @@ def read_opencode_history(conversation: str, *, limit: int = 80, path: Path | No
 
     for message, kind, created, raw in messages:
         data = _object(raw)
-        ts = datetime.fromtimestamp(created / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
+        ts = (datetime.fromtimestamp(created / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
+              if isinstance(created, (int, float)) else "")
         if kind == "user":
             files = data.get("files")
             names = [f"[{file.get('name') or 'file'}]" for file in files if isinstance(file, dict)] if isinstance(files, list) else []

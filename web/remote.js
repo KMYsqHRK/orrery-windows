@@ -54,7 +54,7 @@ window.OrreryRemote = (function () {
    * chosen shows only by its colour. Enter takes the first, Esc rejects; no arrows, so it stays so.
    */
   function permissionKeys(question) {
-    return /^[\s┃]*Allow once\s+(?:Always allow|Allow always)\s+Reject\b/m.test(question)
+    return /^[\s┃]*Allow once[\s┃]+(?:Always allow|Allow always)\b/m.test(question)
       ? [['Allow once', '\r'], ['Reject', '\x1b']] : null;
   }
 

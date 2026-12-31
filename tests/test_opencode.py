@@ -32,7 +32,13 @@ class ScreenTest(unittest.TestCase):
             (PERMISSION + ["", ""], "dialog"),
             (QUESTION, "dialog"),
             (QUESTION + ["", " " * 60 + "~/work"], "dialog"),  # A sidebar reaches lower.
-            (["  ┃  a prompt sent earlier", "", "     Hi."] + [""] * 8 + ["  loading"], "busy"),
+            (["  ┃  a prompt sent earlier", "", "     Hi.", "", "  loading"], "busy"),
+            (["  ┃  1. hello", "", "   ⬝⬝■■⬝⬝⬝⬝ esc interrupt"], "busy"),
+            (["  ┃  ⠙ git status", "  ┃", "", "  ⬝⬝■■⬝⬝⬝⬝ esc interrupt"], "busy"),
+            # 34 columns: the options are cut, and so are the keys.
+            ([" ┃  △ Permission required", " ┃", " ┃  $ git --version", " ┃", " ┃   Allow once   Always allow   R", " ┃",
+              " ┃  ctrl+f fullscreen  ⇆ select  e", " ┃"], "dialog"),
+            ([" ┃  3. Type your own answer", " ┃", " ┃  enter submit  esc close", " ┃"], "dialog"),
         ):
             with self.subTest(rows=rows[-2:]):
                 self.assertEqual(OPENCODE.screen_state(rows), expected)
