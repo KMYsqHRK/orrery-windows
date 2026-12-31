@@ -156,7 +156,7 @@ def clean(message: dict) -> dict:
 
 
 REFUSALS = frozenset({"no_access", "no_such_agent", "bad_request", "not_running", "needs_answer", "not_entered",
-                      "no_question", "changed"})
+                      "no_question", "changed", "outdated"})
 NOT_CONNECTED = (aiohttp.ClientConnectorError,
                  *filter(None, [getattr(aiohttp, "ConnectionTimeoutError", None)]))  # Since aiohttp 3.10.
 
@@ -502,8 +502,10 @@ class PeerLink:
         label, name = self.operator(request), request.match_info["name"].lower()
         if label is None:
             return web.json_response(dict(error="no_access"), status=409)
+        if isinstance(data, dict) and data.get("protocol") != PROTOCOL:
+            return web.json_response(dict(error="outdated"), status=409)
         asked = operation(data)
-        if asked is None or data.get("protocol") != PROTOCOL:
+        if asked is None:
             return web.json_response(dict(error="bad_request"), status=400)
         asked, key = dict(asked, name=name), (label, asked["id"])
         if key not in self.operations:

@@ -712,6 +712,10 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.refusal("alice@pc9"), "not_paired")
         self.assertEqual(await self.refusal("a/b@pc1"), "no_such_agent")
         self.assertEqual(await self.refusal(id="x"), "bad_request")
+        with mock.patch("host.peer_link.PROTOCOL", 2):
+            newer = self.two.client(self.one).request("POST", "/api/peer/agents/alice/act", dict(prompt(), protocol=1))
+            with self.assertRaisesRegex(Refused, "outdated"):
+                await newer
         self.one.link.reload = mock.AsyncMock()  # Taken back: at once, not when the host takes it up.
         self.one.allow("pc2", "mail")
         self.assertEqual(await self.refusal(), "no_access")

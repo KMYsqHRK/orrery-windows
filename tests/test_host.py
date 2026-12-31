@@ -950,13 +950,20 @@ class RemoteAccessTest(unittest.TestCase):
                 # The question comes up after the text and before its Enter.
                 written.clear()
                 late = asyncio.create_task(session.submit(None, "hi", careful=True))
-                await asyncio.sleep(0.01)
+                while not written:
+                    await asyncio.sleep(0.01)
                 session.stream.feed(ask)
                 self.assertEqual(await late, "not_entered")
                 self.assertEqual(written, ["hi"])
                 self.assertFalse(session.injecting)
                 written.clear()
+                self.assertGreater(session.last_input, 0)
                 self.assertEqual(await session.submit(None, "hi", careful=True), "needs_answer")
+                session.stream.feed("\x1b[2J")  # Being redrawn: no question for a moment.
+                drawn = asyncio.create_task(session.submit(None, "hi", careful=True))
+                await asyncio.sleep(0.01)
+                session.stream.feed(ask)
+                self.assertEqual(await drawn, "needs_answer")
                 self.assertEqual(written, [])
                 text, seen = session.question()
                 self.assertIn("proceed?", text)
@@ -973,7 +980,11 @@ class RemoteAccessTest(unittest.TestCase):
                 session.stream.feed(ask.replace("proceed", "delete it"))
                 self.assertEqual(await session.answer("1", seen), "changed")
                 seen = session.question()[1]
-                session.write("2")  # Someone there answers first.
+                session.write("\x1b[B")  # Someone there moves the selection, and it is not drawn yet.
+                self.assertEqual(await session.answer("\r", seen), "changed")
+                seen = session.question()[1]
+                written.pop()
+                session.write("2")  # Or answers first.
                 self.assertEqual(await session.answer("1", seen), "changed")
                 self.assertEqual(written, ["\x1b[B", "1", "2"])
                 written[:] = ["1"]

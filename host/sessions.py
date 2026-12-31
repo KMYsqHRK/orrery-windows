@@ -28,6 +28,7 @@ from host.adapters.base import MAX_MODEL_LEN
 from host.adapters.claude import HOOK_GRACE, STUCK_BUSY
 
 REPLAY_CHARS = 400_000
+REDRAW = 0.15      # Longer than a CLI takes to draw its screen anew.
 ENTER_DELAY = 0.5  # Between a submitted prompt and its Enter, as two separate writes.
 # Escape sequences a viewer sends without anyone typing: the browser
 # terminal answers the TUI's queries (device attributes, cursor position)
@@ -41,6 +42,10 @@ ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)
 
 def typed(data: str) -> bool:
     return bool(ESCAPES.sub("", data))
+
+
+# Keys that move a selection. No answer a terminal gives by itself ends like these.
+MOVES = re.compile(r"\x1b(?:\[[\d;]*|O)[ABCDFH]|\x1b\[[\d;]+~")
 
 
 # Queries a TUI sends its terminal (cursor position, device attributes,
@@ -152,7 +157,7 @@ class Session:
         self.last_input = 0.0
         self.last_submit = 0.0
         self.enters: deque[float] = deque(maxlen=20)  # When Enter was typed, by anyone.
-        self.keys = 0  # How often something was typed, by anyone.
+        self.keys = 0  # How often a key was pressed, by anyone.
         self.rows, self.cols = 30, 120
 
     def start(self, launch: programs.Launch, cwd: str, rows: int, cols: int) -> None:
@@ -221,7 +226,7 @@ class Session:
                 self.last_input = time.time()
             if "\r" in data:
                 self.enters.append(time.time())
-            if typed(data):
+            if typed(data) or MOVES.search(data):
                 self.keys += 1
             try:
                 self.proc.write(data)
@@ -264,6 +269,12 @@ class Session:
         """A question is on the screen at this moment (``activity`` may be a second old)."""
         return activity.screen_state(self.program, self.screen_rows()) == "dialog"
 
+    async def comes_to_ask(self) -> bool:
+        """``asking``, but not deceived by a screen that is just being redrawn."""
+        if not self.asking():
+            await asyncio.sleep(REDRAW)
+        return self.asking()
+
     def question(self) -> tuple[str, str]:
         """The question on the screen and a mark that tells it from any other, or two empty texts.
 
@@ -291,18 +302,21 @@ class Session:
         async with self.inject_lock:
             if self.status != "running":
                 return "not_running"
-            if careful and self.asking():
+            if careful and await self.comes_to_ask():
                 return "needs_answer"
+            if self.status != "running":
+                return "not_running"
             self.owner = viewer
             self.injecting = True
             try:
                 self.last_submit = time.time()
                 self.write(self.pasted(text), user=False)
                 await asyncio.sleep(ENTER_DELAY)
+                if careful and await self.comes_to_ask():  # It came up in between.
+                    self.last_input = time.time()  # Half-written: no notice on top of it.
+                    return "not_entered"
                 if careful and self.status != "running":
                     return "not_running"
-                if careful and self.asking():  # It came up in between.
-                    return "not_entered"
                 self.write("\r", user=False)
                 return None
             finally:
