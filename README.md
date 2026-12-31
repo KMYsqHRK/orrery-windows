@@ -16,9 +16,9 @@
 - **可視化**：関係図と Planetarium で、エージェントの状態・確認待ち・メールの流れを一覧できます。エージェントは PC ごとに色分けした雲に集まり、つまんで動かしたり、Planetarium を拡大・縮小したりできます。スマホでは下のメニューの「PLANET」から開けます。
 
 <p>
-  <img src="docs/images/desktop.png" alt="デスクトップ画面" height="260">
-  <img src="docs/images/mobile-chat.png" alt="モバイル画面（会話履歴）" height="260">
-  <img src="docs/images/mobile-mail.png" alt="モバイル画面（メール一覧）" height="260">
+  <img src="docs/images/v1.9.0/desktop-remote.png" alt="デスクトップ画面（別の PC のエージェントの会話）" height="260">
+  <img src="docs/images/v1.9.0/mobile-remote-chat.png" alt="モバイル画面（別の PC のエージェントの会話）" height="260">
+  <img src="docs/images/v1.9.0/mobile-planet.png" alt="モバイル画面（Planetarium）" height="260">
 </p>
 
 ### 対応エージェント（現状）
