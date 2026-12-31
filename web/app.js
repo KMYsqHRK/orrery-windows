@@ -541,7 +541,10 @@ $('remote-interrupt').addEventListener('click', () => {
 });
 
 function select(name) {
-  if (!same(name, selected)) hideNote();  // The note was about the other agent.
+  if (!same(name, selected)) {  // These were about the other agent.
+    hideNote();
+    remote.dismiss();
+  }
   selected = name;
   localStorage.setItem('orrery-win.selected', name);
   renderRoster();
@@ -1002,4 +1005,3 @@ setInterval(tick, 1000);
 refresh();
 setInterval(refresh, 2000);
 setInterval(() => remote.ask(), REMOTE_EVERY);
-document.addEventListener('visibilitychange', () => remote.ask());

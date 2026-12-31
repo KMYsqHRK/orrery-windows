@@ -142,7 +142,7 @@ function switchTab(tab) {
   for (const btn of document.querySelectorAll('.m-nav-btn')) {
     btn.classList.toggle('on', btn.dataset.tab === tab);
   }
-  if (tab === 'chat') refreshChat(true);
+  if (tab === 'chat') refreshChat(true); else renderChatHeader();
   if (tab === 'mail' || tab === 'planet') refreshMail();
   if (tab === 'planet') planetarium.start(); else planetarium.stop();
 }
@@ -156,6 +156,7 @@ function selectAgent(name, openChat = true) {
     historySig = '';
     screenSig = '';
     pinnedBottom = true;
+    remote.dismiss();
     $('m-history').replaceChildren();  // Until its own is here, or if it never comes.
     $('m-screen').textContent = '';
   }
@@ -330,7 +331,8 @@ function renderChatHeader() {
   const agent = current(), there = currentRemote();
   const copyBtn = $('m-btn-copy-name');
   if (there) {
-    renderRemoteChat(there);
+    if (activeTab === 'chat') renderRemoteChat(there);
+    else hideRemoteChat();  // It is not kept up to date there, so it must not be there on coming back.
     return;
   }
   hideRemoteChat();

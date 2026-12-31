@@ -5,6 +5,7 @@
 //   const remote = OrreryRemote.create({api, node: () => name of this PC, changed});
 //   remote.show(agent);   the agent on stage, or null; loads it if it is another one
 //   remote.ask();         load it again; changed() is called when there is news
+//   remote.question()     what to answer; not ready until the view is fresh, and a moment after
 //   remote.view           {name, data, problem} of the agent on stage, or null
 //
 // Nothing here sends an operation again by itself. One whose answer got lost
@@ -64,6 +65,7 @@ window.OrreryRemote = (function () {
     let asking = null;         // The view being asked for.
     let turn = 0;              // Only the answer to the latest request counts.
     let result = null;         // {name, text}: what became of the last operation, if there is something to say.
+    let fresh = false;         // Whether the view is what is there now, as far as we know.
     let asked = '', readyAt = 0;  // The mark of the question on show, and when it may be answered.
 
     const on = (name) => Boolean(remote.view) && key(remote.view.name) === key(name);
@@ -77,7 +79,7 @@ window.OrreryRemote = (function () {
           asked = '';
         } else if (!on(agent.name)) {
           remote.view = {name: agent.name, data: null, problem: ''};
-          result = null;
+          fresh = false;
           asked = '';
           remote.ask();
         }
@@ -95,8 +97,11 @@ window.OrreryRemote = (function () {
           if (mine !== turn) return;
           view.data = data;
           view.problem = '';
+          if (!fresh) asked = '';  // Nobody was looking: even the same question gets its pause again.
+          fresh = true;
         } catch (error) {
           if (mine !== turn) return;
+          fresh = false;
           view.problem = error.message || 'host';
           // No longer ours to see. After other problems, what was seen last stays.
           if (['no_access', 'no_such_agent', 'not_paired'].includes(view.problem)) view.data = null;
@@ -123,9 +128,11 @@ window.OrreryRemote = (function () {
           readyAt = Date.now() + ANSWER_PAUSE;
           setTimeout(() => { if (asked === data.seen) changed(); }, ANSWER_PAUSE + 20);
         }
-        return {text: data.question, seen: data.seen, ready: !remote.busy && Date.now() >= readyAt};
+        return {text: data.question, seen: data.seen, ready: fresh && !remote.busy && Date.now() >= readyAt};
       },
 
+      /** For when another agent is picked: what became of the last operation is no news any more. */
+      dismiss() { result = null; },
       result() { return result && on(result.name) ? result.text : ''; },
 
       draft(name) { return (drafts.get(key(name)) || {text: ''}).text; },
@@ -163,6 +170,17 @@ window.OrreryRemote = (function () {
         return problem;
       },
     };
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {  // Who comes back must not answer what was there before.
+        fresh = false;
+        asking = null;
+        turn++;
+        changed();
+      } else {
+        remote.ask(true);
+      }
+    });
     return remote;
   }
 
