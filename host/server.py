@@ -508,25 +508,26 @@ async def act_for_peer(manager, log: Path, peer: str, operation: dict) -> str | 
     """Do what a paired PC with full access asks, and record it; returns why it was not done, or None.
     KeyError if the agent is not in the roster."""
     session = manager.sessions.get(manager.get(operation["name"]).name.lower())
-    question = session.question()[0] if session and operation["kind"] != "submit" else ""
-    result = "unknown"
+    question, result = "", "unknown"
     try:
-        problem = await act_on(session, operation)
+        problem, question = await act_on(session, operation)
         result = problem or "done"
         return problem
     finally:
         operations.record(log, peer, operation, question, result)
 
 
-async def act_on(session, operation: dict) -> str | None:
+async def act_on(session, operation: dict) -> tuple[str | None, str]:
+    """Why it was not done, or None, and the question it met, for the record."""
     if session is None or session.status != "running":
-        return "not_running"
+        return "not_running", ""
     if operation["kind"] == "submit":
-        return await session.submit(session.owner, operation["text"], careful=True)
+        return await session.submit(session.owner, operation["text"], careful=True), ""
     if operation["kind"] == "answer":
         return await session.answer(operation["key"], operation["seen"])
+    question = session.question()[0]
     await session.interrupt(session.owner)
-    return None
+    return None, question
 
 
 async def remote_act(request):

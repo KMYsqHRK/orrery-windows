@@ -980,6 +980,17 @@ class PairingTest(unittest.TestCase):
         self.assertIn("(5000 characters)", said)
         self.assertIn("no 4", said)
         self.assertNotIn("no 3", said)
+        # A record must not move the cursor, change colours or ring.
+        with path.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(dict(peer="p\x1b[2J", agent=None, kind="answer", key="\x1b[Z", result="done\x9b1m",
+                                       question="a\x1b]0;title\x07b\n\rc", text=None)) + "\n")
+        said = self.cli("pc1", "log", "-n", "1").replace("\r\n", "\n")
+        self.assertEqual(said, "?  p[2J ->   answer [Z: done1m\n    ? a]0;titleb\n    ? \n    ? c\n")
+        self.assertEqual(operations.recent(path, 0), [])
+        with (mock.patch.object(operations, "MAX_FILE", 10),
+              mock.patch.object(operations.os, "replace", side_effect=PermissionError)):  # Being read.
+            operations.record(path, "pc2", dict(name="alice", kind="interrupt"), "", "done")
+        self.assertEqual(operations.recent(path, 1)[0]["kind"], "interrupt")
         # Not being able to write it down must not break the host.
         with contextlib.redirect_stderr(io.StringIO()) as err:
             operations.record(self.root, "pc2", dict(name="alice", kind="interrupt"), "", "done")

@@ -322,17 +322,20 @@ class Session:
             finally:
                 self.injecting = False
 
-    async def answer(self, key: str, seen: str) -> str | None:
-        """One key for the question that was ``seen`` (its mark); returns why it was not typed, or None."""
+    async def answer(self, key: str, seen: str) -> tuple[str | None, str]:
+        """One key for the question that was ``seen`` (its mark).
+
+        Returns why it was not typed, or None, and the question on the screen at that moment.
+        """
         async with self.inject_lock:
             if self.status != "running":
-                return "not_running"
-            mark = self.question()[1]
+                return "not_running", ""
+            text, mark = self.question()
             if mark != seen:
-                return "changed" if mark else "no_question"
+                return "changed" if mark else "no_question", text
             self.write(key)
-            self.keys += 1  # Arrows and Esc are no typing to write().
-            return None
+            self.keys += 1  # Esc alone is no typing to write().
+            return None, text
 
     async def interrupt(self, viewer) -> None:
         """Send the adapter's interrupt sequence(s) to stop the current turn."""

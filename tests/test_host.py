@@ -938,11 +938,18 @@ class RemoteAccessTest(unittest.TestCase):
             session = sess_mod.Session("s1", asyncio.get_running_loop(), "claude")
             written, ask = [], "\x1b[2J\x1b[HDo you want to proceed?\r\n\u276f 1. Yes\r\n  2. No"
             session.proc = mock.Mock(write=written.append)
+
+            async def answer(key, seen):
+                asked = session.question()[0]
+                problem, question = await session.answer(key, seen)
+                self.assertEqual(question, asked)  # What goes on record.
+                return problem
+
             self.assertEqual(await session.submit(None, "hi", careful=True), "not_running")
             self.assertEqual(session.question(), ("", ""))
-            self.assertEqual(await session.answer("1", "x"), "not_running")
+            self.assertEqual(await answer("1", "x"), "not_running")
             session.status = "running"
-            self.assertEqual(await session.answer("1", "x"), "no_question")
+            self.assertEqual(await answer("1", "x"), "no_question")
             self.assertEqual(written, [])
             with mock.patch.object(sess_mod, "ENTER_DELAY", 0.05):
                 self.assertIsNone(await session.submit(None, "hi", careful=True))
@@ -968,24 +975,24 @@ class RemoteAccessTest(unittest.TestCase):
                 text, seen = session.question()
                 self.assertIn("proceed?", text)
                 session.activity = "busy"  # Old by a second: the screen counts.
-                self.assertEqual(await session.answer("1", "x"), "changed")
+                self.assertEqual(await answer("1", "x"), "changed")
                 self.assertEqual(session.question()[1], seen)
                 session.write("\x1b[5;1R")  # A terminal's own answer is no one typing.
                 written.clear()
-                self.assertIsNone(await session.answer("\x1b[B", seen))
-                self.assertEqual(await session.answer("1", seen), "changed")  # Even if it looks the same.
-                self.assertEqual(await session.answer("1", session.question()[1]), None)
+                self.assertIsNone(await answer("\x1b[B", seen))
+                self.assertEqual(await answer("1", seen), "changed")  # Even if it looks the same.
+                self.assertEqual(await answer("1", session.question()[1]), None)
                 self.assertEqual(written, ["\x1b[B", "1"])
                 seen = session.question()[1]
                 session.stream.feed(ask.replace("proceed", "delete it"))
-                self.assertEqual(await session.answer("1", seen), "changed")
+                self.assertEqual(await answer("1", seen), "changed")
                 seen = session.question()[1]
                 session.write("\x1b[B")  # Someone there moves the selection, and it is not drawn yet.
-                self.assertEqual(await session.answer("\r", seen), "changed")
+                self.assertEqual(await answer("\r", seen), "changed")
                 seen = session.question()[1]
                 written.pop()
                 session.write("2")  # Or answers first.
-                self.assertEqual(await session.answer("1", seen), "changed")
+                self.assertEqual(await answer("1", seen), "changed")
                 self.assertEqual(written, ["\x1b[B", "1", "2"])
                 written[:] = ["1"]
                 await session.submit(None, "hi")  # In front of the terminal nothing changes.

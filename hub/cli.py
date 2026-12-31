@@ -22,6 +22,7 @@ Pair with ORRERY on another PC, so that agents can write to ``name@pc2``
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -63,17 +64,22 @@ KEYS = {"\r": "Enter", "\t": "Tab", " ": "Space", "\x1b": "Esc",
         "\x1b[A": "Up", "\x1b[B": "Down", "\x1b[C": "Right", "\x1b[D": "Left"}
 
 
+def plain(value: object) -> str:
+    """Without control characters, which a terminal would obey instead of showing."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", "" if value is None else str(value))
+
+
 def format_operation(row: dict) -> str:
     try:
         when = datetime.fromisoformat(row["ts"]).astimezone().strftime("%Y-%m-%d %H:%M:%S")
     except (KeyError, TypeError, ValueError):
         when = "?"
-    what = str(row.get("kind"))
-    if "key" in row:
-        what += f" {KEYS.get(row['key'], row['key'])}"
-    lines = [f"{when}  {row.get('peer')} -> {row.get('agent')}  {what}: {row.get('result')}"]
+    peer, agent, kind, result = (plain(row.get(name)) for name in ("peer", "agent", "kind", "result"))
+    key = str(row.get("key") or "")
+    lines = [f"{when}  {peer} -> {agent}  {kind}{key and ' '}{KEYS.get(key) or plain(key)}: {result}"]
     for name in ("question", "text"):
-        lines += [f"    {'? ' if name == 'question' else ''}{line}" for line in str(row.get(name, "")).splitlines()]
+        lines += [f"    {'? ' if name == 'question' else ''}{plain(line)}"
+                  for line in str(row.get(name) or "").splitlines()]
     return "\n".join(lines)
 
 

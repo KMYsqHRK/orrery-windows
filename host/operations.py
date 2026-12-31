@@ -28,8 +28,11 @@ def record(path: Path, peer: str, operation: dict, question: str, result: str) -
             row[name] = text if len(text) <= MAX_TEXT else f"{text[:MAX_TEXT]}… ({len(text)} characters)"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists() and path.stat().st_size > MAX_FILE:
-            os.replace(path, path.with_suffix(".old.jsonl"))
+        try:
+            if path.stat().st_size > MAX_FILE:
+                os.replace(path, path.with_suffix(".old.jsonl"))
+        except OSError:  # Not there yet, or someone is reading it: then next time.
+            pass
         with path.open("a", encoding="utf-8", newline="\n") as file:
             file.write(json.dumps(row) + "\n")
     except OSError as exc:
@@ -51,4 +54,4 @@ def recent(path: Path, count: int) -> list[dict]:
                 continue
             if isinstance(row, dict):
                 rows.append(row)
-    return rows[-count:]
+    return rows[-count:] if count > 0 else []
