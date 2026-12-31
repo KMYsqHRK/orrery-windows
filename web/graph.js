@@ -213,7 +213,7 @@ window.OrreryGraph = (function () {
       node.el.setAttribute('class', `og-node${agent.off ? ' off' : ''}${agent.work ? ' work' : ''}${agent.ask ? ' ask' : ''}`);
       node.el.style.setProperty('--pc', group.color);
       const status = agent.ask ? 'needs you' : agent.work ? 'working' : agent.off ? (agent.group ? 'offline' : 'stopped') : agent.group ? 'connected' : 'waiting';
-      node.el.setAttribute('aria-label', `${agent.name}、${status}`);
+      node.el.setAttribute('aria-label', `${agent.name}, ${status}`);
       const parts = [
         svg('title', {}, [agent.name, agent.note, agent.model || agent.provider.label, status].filter(Boolean).join(' · ')),
         svg('circle', {class: 'og-hit', r: r * 1.35}),
