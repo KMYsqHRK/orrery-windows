@@ -53,6 +53,7 @@ ICONS = REPO / "bridge" / "assets"
 PORTRAITS = portraits.PORTRAITS  # Licenses per image: CREDITS.md.
 MODELS_EVERY = 3600.0  # Seconds until the CLIs are asked for their models again,
 MODELS_RETRY = 600.0   # or until one that could not tell is.
+VIEW_MESSAGES = 120    # Of a conversation, for a paired PC.
 MANAGER = web.AppKey("manager", Manager)
 SETTINGS = web.AppKey("settings", dict)
 TOKEN_COOKIE = "orrery_token"
@@ -451,8 +452,24 @@ async def screen(request):
                                   activity=session.activity, hook=session.hook_state))
 
 
-async def history(request):
+async def conversation(agent, limit: int) -> dict:
     """Structured conversation history from the agent's transcript."""
+    adapter = adapters.find_adapter(agent.program)
+    if adapter is None or not adapter.supports_history:
+        return dict(supported=False, messages=[])
+    if not agent.conversation:
+        return dict(supported=True, messages=[])
+    transcript = adapter.transcript_path(agent.conversation)
+    if transcript is None:
+        return dict(supported=True, messages=[])
+    loop = asyncio.get_running_loop()
+    messages = await loop.run_in_executor(
+        None, lambda: adapter.read_history(agent.conversation, limit=limit, path=transcript)
+    )
+    return dict(supported=True, messages=messages)
+
+
+async def history(request):
     try:
         agent = request.app[MANAGER].get(request.match_info["name"])
     except KeyError:
@@ -461,19 +478,14 @@ async def history(request):
         limit = int(request.query.get("limit", "80"))
     except ValueError:
         return error("limit must be an integer")
-    adapter = adapters.find_adapter(agent.program)
-    if adapter is None or not adapter.supports_history:
-        return web.json_response(dict(supported=False, messages=[]))
-    if not agent.conversation:
-        return web.json_response(dict(supported=True, messages=[]))
-    transcript = adapter.transcript_path(agent.conversation)
-    if transcript is None:
-        return web.json_response(dict(supported=True, messages=[]))
-    loop = asyncio.get_running_loop()
-    messages = await loop.run_in_executor(
-        None, lambda: adapter.read_history(agent.conversation, limit=limit, path=transcript)
-    )
-    return web.json_response(dict(supported=True, messages=messages))
+    return web.json_response(await conversation(agent, limit))
+
+
+async def view_for_peer(manager, name: str) -> dict:
+    """What a paired PC with full access sees of an agent; KeyError if it is not in the roster."""
+    talk = await conversation(manager.get(name), VIEW_MESSAGES)
+    session = manager.session(name)  # After the reading, so that the screen is the newest.
+    return dict(talk, rows=session.screen_rows(), status=session.status, activity=session.activity)
 
 
 async def submit_prompt(request):
@@ -644,7 +656,8 @@ async def on_startup(app):
     dispatcher = Dispatcher(app[MANAGER], **settings.get("dispatcher", {}))
     settings["dispatcher_task"] = loop.create_task(dispatcher.run())
     manager = app[MANAGER]
-    link = PeerLink(manager.hub, roster_here=lambda: set(manager.agents), **settings.get("peer_link", {}))
+    link = PeerLink(manager.hub, roster_here=lambda: set(manager.agents),
+                    view_here=lambda name: view_for_peer(manager, name), **settings.get("peer_link", {}))
     settings["link"] = link
     settings["peer_task"] = loop.create_task(link.run())
     settings["tracker_task"] = loop.create_task(track_conversations(app[MANAGER]))

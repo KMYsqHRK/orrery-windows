@@ -31,7 +31,7 @@ try:
     import cryptography  # noqa: F401
     from aiohttp import web
     from host import peers, programs
-    from host.peer_link import Busy, Client, NotTrusted, PeerLink, Unreachable
+    from host.peer_link import MAX_VIEW, Busy, Client, NotTrusted, PeerLink, Refused, Unreachable, fit
 except ImportError:  # pragma: no cover
     peers = None
 
@@ -273,9 +273,19 @@ class Pc:
         with self.here():
             peers.join(*peers.decode(code))
 
+    def allow(self, label: str, access: str) -> None:
+        with self.here():
+            peers.set_access(label, access)
+
+    async def view(self, name: str) -> dict:
+        if name.lower() != "alice":
+            raise KeyError(name)
+        return dict(supported=True, messages=[dict(role="user", text="hello")], rows=["$ "],
+                    status="running", activity="idle")
+
     def start(self) -> None:
         with self.here():
-            self.link = PeerLink(self.hub, tick=0.05, roster=0.5, first_delay=0.1, max_delay=0.3, reopen=0.2)
+            self.link = PeerLink(self.hub, view_here=self.view, tick=0.05, roster=0.5, first_delay=0.1, max_delay=0.3, reopen=0.2)
         self.task = asyncio.get_running_loop().create_task(self.link.run())
 
     async def stop(self) -> None:
@@ -575,6 +585,64 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(answer.status, status)
         self.assertEqual(self.one.hub.inbox("alice"), [])
 
+    async def test_view_needs_full_access(self):
+        await self.connect()
+        client = self.two.client(self.one)
+
+        async def refusal(name="alice"):
+            with self.assertRaises(Refused) as caught:
+                await client.request("GET", f"/api/peer/agents/{name}/view")
+            return str(caught.exception)
+
+        self.assertEqual(await refusal(), "no_access")
+        self.assertEqual(await refusal("nobody"), "no_access")  # Nor does it tell who is here.
+        self.two.allow("pc1", "full")  # What pc2 allows changes nothing on pc1.
+        self.assertEqual(await refusal(), "no_access")
+
+        self.one.allow("pc2", "full")
+        await until(lambda: self.one.link.config.peers["pc2"].access == "full" and self.one.link.runner)
+        view = await client.request("GET", "/api/peer/agents/ALICE/view")
+        self.assertEqual((view["messages"][0]["text"], view["rows"]), ("hello", ["$ "]))
+        self.assertEqual(await refusal("nobody"), "no_such_agent")
+        self.assertEqual(await refusal("..%2Falice"), "no_such_agent")
+
+        # Taking it back counts at once, even before the host takes up the change...
+        self.one.link.reload = mock.AsyncMock()
+        self.one.allow("pc2", "mail")
+        self.assertEqual(self.one.link.config.peers["pc2"].access, "full")
+        self.assertEqual(await refusal(), "no_access")
+        # ...or while the view is being put together.
+        self.one.allow("pc2", "full")
+
+        async def slow(name):
+            self.one.allow("pc2", "mail")
+            return await self.one.view(name)
+
+        with mock.patch.object(self.one.link, "view_here", slow):
+            self.assertEqual(await refusal(), "no_access")
+        self.one.allow("pc2", "full")
+        (self.one.state / "peers.json").write_text("{", encoding="utf-8")
+        self.assertEqual(await refusal(), "no_access")
+
+    async def test_view_is_for_the_certificate_with_access(self):
+        self.one.join(self.three.pair())
+        with self.one.here():
+            self.three.join(peers.encode(peers.load()))
+        self.one.allow("pc3", "full")
+        await self.connect()
+        with self.assertRaisesRegex(Refused, "no_access"):
+            await self.two.client(self.one).request("GET", "/api/peer/agents/alice/view")
+        await self.three.client(self.one).request("GET", "/api/peer/agents/alice/view")
+
+    def test_a_long_view_loses_its_oldest_messages(self):
+        messages = [dict(role="user", text=f"{i} " + "あ" * 20_000) for i in range(120)]
+        view = fit(dict(messages=messages, rows=["─" * 300] * 100), MAX_VIEW)
+        self.assertLessEqual(len(json.dumps(view)), MAX_VIEW)
+        self.assertGreater(len(json.dumps(view)), MAX_VIEW - 130_000)
+        self.assertEqual(view["messages"], messages[-len(view["messages"]):])
+        self.assertEqual(fit(dict(messages=messages[:2]), MAX_VIEW)["messages"], messages[:2])
+        self.assertEqual(fit(dict(messages=messages[:2]), 100)["messages"], [])
+
     async def test_unpaired_pc_opens_no_port(self):
         self.three.pair()
         self.three.start()
@@ -837,6 +905,23 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await get("/api/state"))[1]["node"], "pc1")
                 session = apps[1][MANAGER].sessions["bob"]
                 await until(lambda: any("READY" in row for row in session.screen_rows()))
+                talk = [dict(role="user", text="hello")]
+                apps[1][MANAGER].get("bob").conversation = "11111111-1111-1111-1111-111111111111"
+                pcs[1].allow("pc1", "full")
+                with (mock.patch("host.adapters.claude.ClaudeAdapter.transcript_path", return_value=Path(tmp)),
+                      mock.patch("host.adapters.claude.ClaudeAdapter.read_history", return_value=talk) as read):
+                    end = time.monotonic() + 15
+                    while True:  # The listener reopens for the change.
+                        try:
+                            view = await pcs[0].client(pcs[1]).request("GET", "/api/peer/agents/bob/view")
+                            break
+                        except (Unreachable, Refused):
+                            self.assertLess(time.monotonic(), end)
+                            await asyncio.sleep(0.05)
+                self.assertEqual((view["supported"], view["messages"], view["status"]), (True, talk, "running"))
+                self.assertTrue(any("READY" in row for row in view["rows"]))
+                self.assertEqual(read.call_args.kwargs["limit"], 120)
+                self.assertNotIn(str(pcs[1].state), json.dumps(view))  # No paths.
                 session.hook("Stop")  # The stand-in has no prompt of its own to show it is idle.
                 # As the agent's MCP server does: another connection to the same file.
                 pcs[0].hub.send("alice", "bob@pc2", "wake up", "b")
