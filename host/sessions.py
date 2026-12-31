@@ -256,27 +256,52 @@ class Session:
             return "\x1b[200~" + text.replace("\n", "\r") + "\x1b[201~"
         return text
 
-    async def submit(self, viewer, text: str) -> None:
+    def asking(self) -> bool:
+        """A question is on the screen at this moment (``activity`` may be a second old)."""
+        return activity.screen_state(self.program, self.screen_rows()) == "dialog"
+
+    async def submit(self, viewer, text: str, *, careful: bool = False) -> str | None:
         """A finished prompt from the composer: the text, then Enter.
 
         The person wrote it outside the terminal, so nothing half-written
         is left at the agent's prompt and notices may follow as usual.
+
+        ``careful`` is for someone who does not see this terminal live: no
+        Enter then while a question is on the screen, since it would answer
+        that. Returns why the prompt did not go in, or None.
         """
         text = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
         if not text or self.status != "running":
-            return
+            return "not_running"
         async with self.inject_lock:
             if self.status != "running":
-                return
+                return "not_running"
+            if careful and self.asking():
+                return "needs_answer"
             self.owner = viewer
             self.injecting = True
             try:
                 self.last_submit = time.time()
                 self.write(self.pasted(text), user=False)
                 await asyncio.sleep(ENTER_DELAY)
+                if careful and self.status != "running":
+                    return "not_running"
+                if careful and self.asking():  # It came up in between.
+                    return "not_entered"
                 self.write("\r", user=False)
+                return None
             finally:
                 self.injecting = False
+
+    async def answer(self, key: str) -> str | None:
+        """One key for the question on the screen; returns why it was not typed, or None."""
+        async with self.inject_lock:
+            if self.status != "running":
+                return "not_running"
+            if not self.asking():
+                return "no_question"
+            self.write(key)
+            return None
 
     async def interrupt(self, viewer) -> None:
         """Send the adapter's interrupt sequence(s) to stop the current turn."""

@@ -44,7 +44,7 @@ sys.path.insert(0, str(WINDOWS))
 from hub.db import HubError  # noqa: E402
 from host import __version__, adapters, folders, portraits, programs  # noqa: E402
 from host.dispatcher import Dispatcher  # noqa: E402
-from host.peer_link import NoView, PeerLink  # noqa: E402
+from host.peer_link import NotDone, NoView, PeerLink  # noqa: E402
 from host.sessions import Manager  # noqa: E402
 
 WEB = WINDOWS / "web"
@@ -502,6 +502,29 @@ async def remote_view(request):
         return error(str(exc), 502)
 
 
+async def act_for_peer(manager, name: str, operation: dict) -> str | None:
+    """Do what a paired PC with full access asks; returns why it was not done, or None.
+    KeyError if the agent is not in the roster."""
+    session = manager.sessions.get(manager.get(name).name.lower())
+    if session is None or session.status != "running":
+        return "not_running"
+    if operation["kind"] == "submit":
+        return await session.submit(session.owner, operation["text"], careful=True)
+    if operation["kind"] == "answer":
+        return await session.answer(operation["key"])
+    await session.interrupt(session.owner)
+    return None
+
+
+async def remote_act(request):
+    """A prompt, an answer or an interrupt for an agent on a paired PC."""
+    try:
+        await request.app[SETTINGS]["link"].act(request.match_info["name"], await body(request))
+    except NotDone as exc:
+        return error(str(exc), 502)
+    return web.json_response(dict(ok=True))
+
+
 async def submit_prompt(request):
     """Submit a prompt to a running agent over HTTP (used by mobile UI)."""
     try:
@@ -671,7 +694,8 @@ async def on_startup(app):
     settings["dispatcher_task"] = loop.create_task(dispatcher.run())
     manager = app[MANAGER]
     link = PeerLink(manager.hub, roster_here=lambda: set(manager.agents),
-                    view_here=lambda name: view_for_peer(manager, name), **settings.get("peer_link", {}))
+                    view_here=lambda name: view_for_peer(manager, name),
+                    act_here=lambda name, operation: act_for_peer(manager, name, operation), **settings.get("peer_link", {}))
     settings["link"] = link
     settings["peer_task"] = loop.create_task(link.run())
     settings["tracker_task"] = loop.create_task(track_conversations(app[MANAGER]))
@@ -738,6 +762,7 @@ def make_app(port: int, hub_db: str | None = None, *, builder=None,
     app.router.add_get("/api/agents/{name}/screen", screen)
     app.router.add_get("/api/agents/{name}/history", history)
     app.router.add_get("/api/remote/{name}/view", remote_view)
+    app.router.add_post("/api/remote/{name}/act", remote_act)
     app.router.add_post("/api/agents/{name}/submit", submit_prompt)
     app.router.add_post("/api/agents/{name}/input", send_input)
     app.router.add_post("/api/agents/{name}/interrupt", interrupt_agent)

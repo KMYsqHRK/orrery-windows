@@ -930,6 +930,40 @@ class RemoteAccessTest(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_careful_input_heeds_the_question_on_the_screen(self):
+        from unittest import mock
+        from host import sessions as sess_mod
+
+        async def run():
+            session = sess_mod.Session("s1", asyncio.get_running_loop(), "claude")
+            written, ask = [], "\x1b[2J\x1b[HDo you want to proceed?\r\n\u276f 1. Yes\r\n  2. No"
+            session.proc = mock.Mock(write=written.append)
+            self.assertEqual(await session.submit(None, "hi", careful=True), "not_running")
+            self.assertEqual(await session.answer("1"), "not_running")
+            session.status = "running"
+            self.assertEqual(await session.answer("1"), "no_question")
+            self.assertEqual(written, [])
+            with mock.patch.object(sess_mod, "ENTER_DELAY", 0.05):
+                self.assertIsNone(await session.submit(None, "hi", careful=True))
+                self.assertEqual(written, ["hi", "\r"])
+                # The question comes up after the text and before its Enter.
+                written.clear()
+                late = asyncio.create_task(session.submit(None, "hi", careful=True))
+                await asyncio.sleep(0.01)
+                session.stream.feed(ask)
+                self.assertEqual(await late, "not_entered")
+                self.assertEqual(written, ["hi"])
+                self.assertFalse(session.injecting)
+                written.clear()
+                self.assertEqual(await session.submit(None, "hi", careful=True), "needs_answer")
+                self.assertEqual(written, [])
+                self.assertIsNone(await session.answer("1"))
+                self.assertEqual(written, ["1"])
+                await session.submit(None, "hi")  # In front of the terminal nothing changes.
+                self.assertEqual(written, ["1", "hi", "\r"])
+
+        asyncio.run(run())
+
     def test_submit_and_type_notice_do_not_interleave(self):
         import types
         from host import sessions as sess_mod

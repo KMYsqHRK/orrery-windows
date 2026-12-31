@@ -1,15 +1,19 @@
-"""Mail between paired PCs, and a view of their agents: the listener, and the loop that delivers.
+"""Mail between paired PCs, and seeing and operating their agents: the listener, and the loop that delivers.
 
 The listener has a port of its own and serves only the paths below, over
-mutual TLS (host/peers.py). The cockpit's port never serves them, and
-nothing here types into a terminal.
+mutual TLS (host/peers.py). The cockpit's port never serves them.
 
     GET  /api/peer/agents              who can be written to here
     POST /api/peer/messages            one message
     GET  /api/peer/agents/{name}/view  an agent's conversation and screen
+    POST /api/peer/agents/{name}/act   a prompt, an answer or an interrupt for it
 
-The view is for PCs with full access only ('peer access'). peers.json is read
-for every such request, so access that is taken back ends with the next one.
+The last two are for PCs with full access only ('peer access'): act types into
+a terminal, so such a PC can run commands here. peers.json is read for every
+such request, so access that is taken back ends with the next one.
+
+An operation carries an id. One that comes again is not done again but gets
+the first answer; and nothing here ever sends one again by itself.
 
 Delivery is store-and-forward. ``Hub.send`` leaves mail for another PC in
 the outbox; the loop here takes it over whenever that PC answers. A PC that
@@ -24,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import ssl
 import sys
 import time
@@ -43,6 +48,12 @@ REOPEN = 15.0            # The address may not exist yet, e.g. before Tailscale 
 TIMEOUT = aiohttp.ClientTimeout(total=20, connect=8)
 MAX_AGENTS = 500
 MAX_ANSWER = 1 << 20
+MAX_PROMPT = 1 << 16
+MAX_REMEMBERED = 1000    # Operations whose answer is kept for when they come again.
+OPERATION_ID = re.compile(r"[0-9A-Za-z-]{16,64}\Z")
+CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+# One key at a time: a second one could meet the next question already.
+ANSWER = re.compile(r"(?:[0-9yn\r\t ]|\x1b(?:\[[ABCD])?)\Z")
 MAX_VIEW = MAX_ANSWER - (1 << 16)  # Leaves room for the rest of the answer.
 
 
@@ -60,6 +71,17 @@ class Busy(Exception):
 
 class Refused(Exception):
     """The other PC will never take this message."""
+
+
+class NotDone(Exception):
+    """Why an operation was not done, as one word for the page: those of NoView but failed, and
+
+    bad_request, not_running
+    needs_answer   a question is on the screen, and Enter would answer it
+    not_entered    the same, but the text was typed already
+    no_question    there is nothing to answer
+    unknown        it may have been done: the answer got lost
+    """
 
 
 class NoView(Exception):
@@ -91,6 +113,20 @@ def tls_problem(exc: BaseException | None) -> str | None:
     return None
 
 
+def operation(data: object) -> dict | None:
+    """What an act request asks for, or None if it is not a proper one."""
+    if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not OPERATION_ID.match(data["id"]):
+        return None
+    kind, text, key = data.get("kind"), data.get("text"), data.get("key")
+    if kind == "submit" and isinstance(text, str) and len(text) <= MAX_PROMPT:
+        # Without control characters: they are keys to a terminal, not text.
+        text = CONTROLS.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+        return dict(id=data["id"], kind=kind, text=text) if text.strip() else None
+    if kind == "answer" and isinstance(key, str) and ANSWER.match(key):
+        return dict(id=data["id"], kind=kind, key=key)
+    return dict(id=data["id"], kind=kind) if kind == "interrupt" else None
+
+
 def fit(view: dict, limit: int) -> dict:
     """The view without its oldest messages, as far as its JSON would be over ``limit``."""
     messages = view["messages"]
@@ -114,6 +150,12 @@ def clean(message: dict) -> dict:
                 ts=text(message.get("ts")),
                 tools=[dict(name=text(tool.get("name")), summary=text(tool.get("summary")))
                        for tool in (tools if isinstance(tools, list) else ()) if isinstance(tool, dict)])
+
+
+REFUSALS = frozenset({"no_access", "no_such_agent", "bad_request", "not_running", "needs_answer", "not_entered",
+                      "no_question"})
+NOT_CONNECTED = (aiohttp.ClientConnectorError,
+                 *filter(None, [getattr(aiohttp, "ConnectionTimeoutError", None)]))  # Since aiohttp 3.10.
 
 
 class Client:
@@ -203,13 +245,34 @@ class Client:
                     status=data["status"], activity=data["activity"])
 
 
+    async def act(self, name: str, operation: dict) -> None:
+        try:
+            await self.request("POST", f"/api/peer/agents/{name}/act", dict(operation, protocol=PROTOCOL))
+        except Unreachable as exc:
+            cause = exc.__cause__
+            if isinstance(exc, NotTrusted) and (cause is None or tls_problem(cause)):
+                raise NotDone("untrusted") from exc
+            # Only if it never got connected is it certain that nothing was done there.
+            raise NotDone("offline" if isinstance(cause, NOT_CONNECTED) else "unknown") from exc
+        except Refused as exc:
+            reason = str(exc)
+            raise NotDone(reason if reason in REFUSALS
+                          else "outdated" if reason == "HTTP 404" else "unknown") from exc
+        except Busy as exc:
+            raise NotDone("unknown") from exc
+
+
 class PeerLink:
     def __init__(self, hub: Hub, *, tick: float = TICK, roster: float = ROSTER,
                  first_delay: float = FIRST_DELAY, max_delay: float = MAX_DELAY,
-                 expire: float = EXPIRE, reopen: float = REOPEN, roster_here=None, view_here=None):
+                 expire: float = EXPIRE, reopen: float = REOPEN, roster_here=None, view_here=None, act_here=None):
         """``roster_here`` returns the names (lower case) in this host's roster;
-        ``await view_here(name)`` what there is to see of one, or KeyError."""
-        self.hub, self.roster_here, self.view_here = hub, roster_here, view_here
+        ``await view_here(name)`` what there is to see of one, and
+        ``await act_here(name, operation)`` why something was not done to it, or
+        None. The last two raise KeyError for one that is not in the roster."""
+        self.hub, self.roster_here, self.view_here, self.act_here = hub, roster_here, view_here, act_here
+        # What each PC (its label) asked for, by the operation's id, and the task that does it.
+        self.operations: dict[tuple[str, str], tuple[dict, asyncio.Task]] = {}
         self.tick, self.roster, self.reopen = tick, roster, reopen
         self.first_delay, self.max_delay, self.expire = first_delay, max_delay, expire
         # Fixed now, like the manager's own files.
@@ -332,6 +395,7 @@ class PeerLink:
         app.router.add_get("/api/peer/agents", self.get_agents)
         app.router.add_post("/api/peer/messages", self.post_message)
         app.router.add_get("/api/peer/agents/{name}/view", self.get_view)
+        app.router.add_post("/api/peer/agents/{name}/act", self.post_act)
         runner = web.AppRunner(app, access_log=None, shutdown_timeout=2.0)
         await runner.setup()
         try:
@@ -369,14 +433,14 @@ class PeerLink:
         der = tls.getpeercert(True) if tls is not None else None
         return config.label_of(peers.fingerprint(der)) if der and config else None
 
-    def may_operate(self, request: web.Request) -> bool:
-        """Whether the caller has full access at this moment, whatever was read before."""
+    def operator(self, request: web.Request) -> str | None:
+        """Who is calling, if it has full access at this moment, whatever was read before."""
         try:
             config = peers.load(self.files[0])
         except (peers.PeerError, OSError):
-            return False
-        label = self.label_in(config, request)
-        return label is not None and config.peers[label].access == peers.FULL
+            return None
+        label = self.label_in(config, request)  # None as well if the caller has hung up.
+        return label if label is not None and config.peers[label].access == peers.FULL else None
 
     async def get_agents(self, request: web.Request) -> web.Response:
         # Names and programs only: a working folder's path is nobody else's business.
@@ -412,7 +476,7 @@ class PeerLink:
 
     async def get_view(self, request: web.Request) -> web.Response:
         # Not 403: that says the PCs are not paired, and that joining again helps.
-        if not self.may_operate(request):
+        if self.operator(request) is None:
             return web.json_response(dict(error="no_access"), status=409)
         try:
             if self.view_here is None:
@@ -420,21 +484,69 @@ class PeerLink:
             view = await self.view_here(request.match_info["name"])
         except KeyError:
             return web.json_response(dict(error="no_such_agent"), status=404)
-        if not self.may_operate(request):  # Taken back while the conversation was read.
+        if self.operator(request) is None:  # Taken back while the conversation was read.
             return web.json_response(dict(error="no_access"), status=409)
         return web.json_response(dict(fit(view, MAX_VIEW), protocol=PROTOCOL))
 
-    async def view(self, address: str) -> dict:
-        """What there is to see of an agent on a paired PC, bob@pc2, or NoView."""
+    async def post_act(self, request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        label, name = self.operator(request), request.match_info["name"].lower()
+        if label is None:
+            return web.json_response(dict(error="no_access"), status=409)
+        asked = operation(data)
+        if asked is None or data.get("protocol") != PROTOCOL:
+            return web.json_response(dict(error="bad_request"), status=400)
+        asked, key = dict(asked, name=name), (label, asked["id"])
+        if key not in self.operations:
+            for old in [k for k, (_, task) in self.operations.items() if task.done()][:-MAX_REMEMBERED]:
+                del self.operations[old]
+            # A task of its own: once begun it is finished, even if the caller hangs up.
+            self.operations[key] = asked, asyncio.get_running_loop().create_task(self.do(label, asked))
+        known, task = self.operations[key]
+        if known != asked:  # The id of something else.
+            return web.json_response(dict(error="bad_request"), status=400)
+        problem = await asyncio.shield(task)
+        if problem:
+            return web.json_response(dict(error=problem), status=409)
+        return web.json_response(dict(ok=True, protocol=PROTOCOL))
+
+    async def do(self, label: str, asked: dict) -> str | None:
+        try:
+            if self.act_here is None:
+                raise KeyError
+            return await self.act_here(asked["name"], asked)
+        except KeyError:
+            return "no_such_agent"
+        except Exception as exc:
+            log(f"{label}: {asked['kind']} for {asked['name']}: {exc!r}")
+            return "unknown"  # Maybe half done.
+
+    def there_at(self, address: str, problem: type[Exception]) -> tuple[Client, str]:
+        """The PC of bob@pc2, and the name there."""
         name, _, label = address.partition("@")
         client = self.clients.get(label.lower())
         if client is None:
-            raise NoView("not_paired")
+            raise problem("not_paired")
         try:
-            name = check_name(name)
+            return client, check_name(name)
         except HubError as exc:
-            raise NoView("no_such_agent") from exc
+            raise problem("no_such_agent") from exc
+
+    async def view(self, address: str) -> dict:
+        """What there is to see of an agent on a paired PC, bob@pc2, or NoView."""
+        client, name = self.there_at(address, NoView)
         return await client.view(name)
+
+    async def act(self, address: str, data: dict) -> None:
+        """Have a paired PC do something to its agent bob@pc2, or NotDone."""
+        client, name = self.there_at(address, NotDone)
+        asked = operation(data)
+        if asked is None:
+            raise NotDone("bad_request")
+        await client.act(name, asked)
 
     def remote_agents(self) -> list[dict]:
         """The agents in the paired PCs' rosters, for the graph. Empty for a PC
