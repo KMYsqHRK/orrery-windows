@@ -144,6 +144,11 @@ def read_codex_history(conversation: str, *, limit: int = 80, path: Path | None 
     return [item for item in found if item["role"] != "model"][-max(1, limit):]
 
 
+# What tells the footer under the prompt from anything else that may stand there.
+FOOTER = re.compile(r"·|for shortcuts")
+NOT_FOOTER = re.compile(r"^\s*[▸▾•◦✔✗■]\s|\besc (?:to )?(?:cancel|back|dismiss)\b", re.IGNORECASE | re.MULTILINE)
+
+
 def prompt_box(rows: list[str]) -> tuple[int, int] | None:
     """The rows of Codex's prompt as (first, one after the last), or None while something else takes its place.
 
@@ -164,6 +169,11 @@ def prompt_box(rows: list[str]) -> tuple[int, int] | None:
         end = next((i for i in range(len(below) - 1, -1, -1) if not below[i].strip()), None)
     if end is None or len(below) - end > FOOTER_ROWS:
         return None
+    footer = "\n".join(below[end + 1:])
+    if NOT_FOOTER.search(footer) or dialog(footer):
+        return None  # A prompt just sent with its answer below, or a question.
+    if not (first and RULE.match(tail[first - 1])) and not FOOTER.search(footer):
+        return None  # Without the rules, only the footer shows that this is the prompt.
     return first, first + 1 + end
 
 

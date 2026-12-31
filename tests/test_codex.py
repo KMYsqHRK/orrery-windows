@@ -80,6 +80,12 @@ class ScreenTest(unittest.TestCase):
             (shaded(footer=("  some-model · ~\\work", "  ← for agents · esc to interrupt")), "busy"),
             (shaded("› Input disabled until setup completes."), "busy"),
             (shaded() + QUESTION, "dialog"),
+            (["› please run it", "", "    ▸ Running New-Item made.txt"], "busy"),
+            (["› please run it", "", "    ▸ Running · 3s"], "busy"),
+            (["› run tests", "", "  Running tests..."], "busy"),
+            (["  Would you like to run?", "  $ ls", "", "› 1. Yes", "  2. No", "", "  (y/n)"], "dialog"),
+            (["  Choose:", "", "› 1. A", "  2. B", "", "  esc to cancel"], "dialog"),
+            (["  Choose:", "", "› 1. A", "  2. B", "", "  ↑/↓ to move · esc to cancel"], "dialog"),
             (["› sent just now", "", "", "• Hi."], "busy"),  # No prompt drawn yet.
             (SANDBOX, "dialog"),
             ([""] * 10, "busy"),
