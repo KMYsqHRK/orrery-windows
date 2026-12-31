@@ -42,7 +42,7 @@ WINDOWS = Path(__file__).resolve().parent.parent
 REPO = WINDOWS / "third_party" / "orrery"
 sys.path.insert(0, str(WINDOWS))
 from hub.db import HubError  # noqa: E402
-from host import __version__, adapters, folders, portraits, programs  # noqa: E402
+from host import __version__, adapters, folders, operations, portraits, programs  # noqa: E402
 from host.dispatcher import Dispatcher  # noqa: E402
 from host.peer_link import NotDone, NoView, PeerLink  # noqa: E402
 from host.sessions import Manager  # noqa: E402
@@ -504,10 +504,21 @@ async def remote_view(request):
         return error(str(exc), 502)
 
 
-async def act_for_peer(manager, name: str, operation: dict) -> str | None:
-    """Do what a paired PC with full access asks; returns why it was not done, or None.
+async def act_for_peer(manager, log: Path, peer: str, operation: dict) -> str | None:
+    """Do what a paired PC with full access asks, and record it; returns why it was not done, or None.
     KeyError if the agent is not in the roster."""
-    session = manager.sessions.get(manager.get(name).name.lower())
+    session = manager.sessions.get(manager.get(operation["name"]).name.lower())
+    question = session.question()[0] if session and operation["kind"] != "submit" else ""
+    result = "unknown"
+    try:
+        problem = await act_on(session, operation)
+        result = problem or "done"
+        return problem
+    finally:
+        operations.record(log, peer, operation, question, result)
+
+
+async def act_on(session, operation: dict) -> str | None:
     if session is None or session.status != "running":
         return "not_running"
     if operation["kind"] == "submit":
@@ -695,9 +706,10 @@ async def on_startup(app):
     dispatcher = Dispatcher(app[MANAGER], **settings.get("dispatcher", {}))
     settings["dispatcher_task"] = loop.create_task(dispatcher.run())
     manager = app[MANAGER]
+    log = operations.log_path()  # Fixed now, like the manager's own files.
     link = PeerLink(manager.hub, roster_here=lambda: set(manager.agents),
                     view_here=lambda name: view_for_peer(manager, name),
-                    act_here=lambda name, operation: act_for_peer(manager, name, operation), **settings.get("peer_link", {}))
+                    act_here=lambda peer, operation: act_for_peer(manager, log, peer, operation), **settings.get("peer_link", {}))
     settings["link"] = link
     settings["peer_task"] = loop.create_task(link.run())
     settings["tracker_task"] = loop.create_task(track_conversations(app[MANAGER]))

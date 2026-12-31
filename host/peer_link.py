@@ -274,8 +274,8 @@ class PeerLink:
                  expire: float = EXPIRE, reopen: float = REOPEN, roster_here=None, view_here=None, act_here=None):
         """``roster_here`` returns the names (lower case) in this host's roster;
         ``await view_here(name)`` what there is to see of one, and
-        ``await act_here(name, operation)`` why something was not done to it, or
-        None. The last two raise KeyError for one that is not in the roster."""
+        ``await act_here(label, operation)`` why what the PC ``label`` asked for was
+        not done, or None. These two raise KeyError for one that is not in the roster."""
         self.hub, self.roster_here, self.view_here, self.act_here = hub, roster_here, view_here, act_here
         # What each PC (its label) asked for, by the operation's id, and the task that does it.
         self.operations: dict[tuple[str, str], tuple[dict, asyncio.Task]] = {}
@@ -525,7 +525,7 @@ class PeerLink:
         try:
             if self.act_here is None:
                 raise KeyError
-            return await self.act_here(asked["name"], asked)
+            return await self.act_here(label, asked)
         except KeyError:
             return "no_such_agent"
         except Exception as exc:

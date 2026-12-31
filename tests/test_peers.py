@@ -30,7 +30,7 @@ try:
     import aiohttp
     import cryptography  # noqa: F401
     from aiohttp import web
-    from host import peers, programs
+    from host import operations, peers, programs
     from host.peer_link import MAX_VIEW, Busy, Client, NotDone, NotTrusted, NoView, PeerLink, operation, Refused, Unreachable, fit
 except ImportError:  # pragma: no cover
     peers = None
@@ -288,9 +288,9 @@ class Pc:
         return dict(supported=True, messages=[dict(role="user", text="hello")], rows=["$ "],
                     status="running", activity="idle", operable=True, question="", seen="")
 
-    async def act(self, name: str, asked: dict) -> str | None:
-        if name != "alice":
-            raise KeyError(name)
+    async def act(self, label: str, asked: dict) -> str | None:
+        if asked["name"] != "alice":
+            raise KeyError(asked["name"])
         self.done.append(asked)
         return None
 
@@ -731,7 +731,7 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
         # Again while it is still being done, or after the caller gave up on it.
         go, begun = asyncio.Event(), []
 
-        async def slow(name, asked):
+        async def slow(label, asked):
             begun.append(asked)
             await go.wait()
             return "needs_answer"
@@ -758,8 +758,8 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.refusal(), "unknown")
         real = self.one.act
 
-        async def hangs_up(name, asked):  # Done, but the answer is lost.
-            await real(name, asked)
+        async def hangs_up(label, asked):  # Done, but the answer is lost.
+            await real(label, asked)
             for connection in list(self.one.link.runner.server.connections):
                 connection.transport.abort()
             await asyncio.sleep(0.1)
@@ -964,6 +964,27 @@ class PairingTest(unittest.TestCase):
         self.cli("pc1", "access", "pc3", "mail", code=1)
         self.cli("pc1", "access", "pc2", "all", code=2)
 
+    def test_log_of_operations(self):
+        self.assertIn("No paired PC", self.cli("pc1", "log"))
+        path = self.root / "pc1" / "peer_operations.jsonl"
+        with mock.patch.object(operations, "MAX_FILE", 300):
+            for i in range(5):
+                operations.record(path, "pc2", dict(name="alice", kind="submit", text=f"no {i}\nあ"), "", "done")
+        operations.record(path, "pc2", dict(name="alice", kind="submit", text="x" * 5000), "", "needs_answer")
+        with path.open("a", encoding="utf-8") as file:
+            file.write('{"cut o\n')
+        operations.record(path, "pc2", dict(name="alice", kind="answer", key="\r"), "Delete it?\n> 1. Yes", "done")
+        self.assertLess(len(path.read_text(encoding="utf-8")), 6000)
+        said = self.cli("pc1", "log", "-n", "3")
+        self.assertIn("pc2 -> alice  answer Enter: done\n    ? Delete it?\n    ? > 1. Yes", said.replace("\r\n", "\n"))
+        self.assertIn("(5000 characters)", said)
+        self.assertIn("no 4", said)
+        self.assertNotIn("no 3", said)
+        # Not being able to write it down must not break the host.
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            operations.record(self.root, "pc2", dict(name="alice", kind="interrupt"), "", "done")
+        self.assertIn("not recorded", err.getvalue())
+
     def test_unclear_access_is_mail_only(self):
         path = self.paired()
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -1099,6 +1120,12 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual((answer.status, await answer.json()), (502, dict(error="no_question")))
                     async with http.post(act, json=prompt(), headers={"X-Orrery": "0"}) as answer:
                         self.assertEqual(answer.status, 403)
+                    # pc2 has it on record; pc1, which asked, has not.
+                    self.assertEqual([(row["peer"], row["agent"], row["kind"], row["result"], row.get("text"))
+                                      for row in operations.recent(pcs[1].state / "peer_operations.jsonl", 9)],
+                                     [("pc1", "bob", "submit", "done", "from afar"),
+                                      ("pc1", "bob", "answer", "no_question", None)])
+                    self.assertFalse((pcs[0].state / "peer_operations.jsonl").exists())
                     # The other way pc2 has given nothing.
                     async with http.post(bases[1] + "/api/remote/alice%40pc1/act", json=prompt()) as answer:
                         self.assertEqual((await answer.json())["error"], "no_access")

@@ -14,6 +14,7 @@ Pair with ORRERY on another PC, so that agents can write to ``name@pc2``
     python hub/cli.py peer join
     python hub/cli.py peer status
     python hub/cli.py peer access pc2 full|mail
+    python hub/cli.py peer log
     python hub/cli.py peer remove pc2
 
 ``--as`` registers that name if it is new, so a person can take part too.
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -55,6 +57,24 @@ def ask_code() -> str:
         return input("Pairing code of the other PC: ")
     except EOFError:
         raise PeerError("no pairing code was given") from None
+
+
+KEYS = {"\r": "Enter", "\t": "Tab", " ": "Space", "\x1b": "Esc",
+        "\x1b[A": "Up", "\x1b[B": "Down", "\x1b[C": "Right", "\x1b[D": "Left"}
+
+
+def format_operation(row: dict) -> str:
+    try:
+        when = datetime.fromisoformat(row["ts"]).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except (KeyError, TypeError, ValueError):
+        when = "?"
+    what = str(row.get("kind"))
+    if "key" in row:
+        what += f" {KEYS.get(row['key'], row['key'])}"
+    lines = [f"{when}  {row.get('peer')} -> {row.get('agent')}  {what}: {row.get('result')}"]
+    for name in ("question", "text"):
+        lines += [f"    {'? ' if name == 'question' else ''}{line}" for line in str(row.get(name, "")).splitlines()]
+    return "\n".join(lines)
 
 
 def peer_command(args, hub: Hub) -> int:
@@ -113,6 +133,15 @@ def peer_command(args, hub: Hub) -> int:
         peers.set_access(label, args.access)
         print(f"{label} has {ACCESS[args.access]} on this PC. "
               f"What this PC may do on {label} is decided over there.")
+        return 0
+    if args.action == "log":
+        from host import operations
+
+        rows = operations.recent(operations.log_path(), max(1, args.n))
+        for row in rows:
+            print(format_operation(row))
+        if not rows:
+            print("No paired PC has operated an agent of this one.")
         return 0
     if args.action == "remove":
         label = args.label.lower()
@@ -199,6 +228,8 @@ def main(argv=None) -> int:
     access.add_argument("label")
     access.add_argument("access", choices=("mail", "full"),
                         help="mail: write to the agents here; full: also see and operate them")
+    log = action.add_parser("log", help="show what paired PCs did to the agents of this one")
+    log.add_argument("-n", type=int, default=20, help="how many of the latest (default: 20)")
     remove = action.add_parser("remove", help="stop accepting a PC")
     remove.add_argument("label")
     args = parser.parse_args(argv)
