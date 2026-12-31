@@ -104,6 +104,18 @@ def fit(view: dict, limit: int) -> dict:
     return dict(view, messages=messages[len(messages) - keep:])
 
 
+def clean(message: dict) -> dict:
+    """A message from another PC with only what the page draws, of the types it expects."""
+    def text(value: object) -> str:
+        return value if isinstance(value, str) else ""
+
+    role, tools = message.get("role"), message.get("tools")
+    return dict(role=role if role in ("user", "system") else "assistant", text=text(message.get("text")),
+                ts=text(message.get("ts")),
+                tools=[dict(name=text(tool.get("name")), summary=text(tool.get("summary")))
+                       for tool in (tools if isinstance(tools, list) else ()) if isinstance(tool, dict)])
+
+
 class Client:
     """Requests to one paired PC."""
 
@@ -184,10 +196,11 @@ class Client:
             raise NoView("outdated")
         messages, rows = data.get("messages"), data.get("rows")
         if not (isinstance(messages, list) and all(isinstance(m, dict) for m in messages)
-                and isinstance(rows, list) and all(isinstance(row, str) for row in rows)):
+                and isinstance(rows, list) and all(isinstance(row, str) for row in rows)
+                and isinstance(data.get("status"), str) and isinstance(data.get("activity"), str)):
             raise NoView("failed")
-        return dict(supported=bool(data.get("supported")), messages=messages, rows=rows,
-                    status=str(data.get("status")), activity=str(data.get("activity")))
+        return dict(supported=bool(data.get("supported")), messages=[clean(m) for m in messages], rows=rows,
+                    status=data["status"], activity=data["activity"])
 
 
 class PeerLink:

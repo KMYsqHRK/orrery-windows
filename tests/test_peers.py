@@ -635,17 +635,24 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
         self.one.allow("pc2", "full")
         await until(lambda: self.one.link.config.peers["pc2"].access == "full" and self.one.link.runner)
         view = await self.two.link.view("alice@PC1")
-        self.assertEqual(view, await self.one.view("alice"))
+        self.assertEqual(view, dict(await self.one.view("alice"),
+                                    messages=[dict(role="user", text="hello", ts="", tools=[])]))
         self.assertEqual(await problem("nobody@pc1"), "no_such_agent")
         for address in ("..@pc1", "a/b@pc1", "a?b@pc1", "@pc1"):
             self.assertEqual(await problem(address), "no_such_agent", address)
         for address in ("alice@pc9", "alice", "alice@"):
             self.assertEqual(await problem(address), "not_paired", address)
 
-        broken = ({}, dict(messages=[None], rows=[]), dict(messages=[], rows=[1]), dict(messages="", rows=[]))
+        broken = ({}, dict(view, messages=[None]), dict(view, rows=[1]), dict(view, messages=""),
+                  dict(view, status=None), dict(view, activity={}))
         for answer in broken:
             with mock.patch.object(Client, "request", return_value=dict(answer, protocol=1)):
                 self.assertEqual(await problem(), "failed", answer)
+        odd = [dict(role="x y", text=1, ts={}, tools="abc"), dict(role=["user"], tools=[None, dict(name=1, more=2)])]
+        with mock.patch.object(Client, "request", return_value=dict(view, messages=odd, protocol=1)):
+            nothing = dict(role="assistant", text="", ts="")
+            self.assertEqual((await self.two.link.view("alice@pc1"))["messages"],
+                             [dict(nothing, tools=[]), dict(nothing, tools=[dict(name="", summary="")])])
         with mock.patch.object(Client, "request", return_value=dict(view, protocol=2)):
             self.assertEqual(await problem(), "outdated")
         with mock.patch.object(self.one.link, "view_here", side_effect=RuntimeError):
@@ -965,7 +972,8 @@ class TwoHostsTest(unittest.IsolatedAsyncioTestCase):
                             self.assertIn(view["error"], ("no_access", "offline", "untrusted"))
                             self.assertLess(time.monotonic(), end)
                             await asyncio.sleep(0.05)
-                self.assertEqual((view["supported"], view["messages"], view["status"]), (True, talk, "running"))
+                self.assertEqual((view["supported"], view["status"]), (True, "running"))
+                self.assertEqual([m["text"] for m in view["messages"]], ["hello"])
                 self.assertTrue(any("READY" in row for row in view["rows"]))
                 self.assertEqual(read.call_args.kwargs["limit"], 120)
                 self.assertNotIn(str(pcs[1].state), json.dumps(view))  # No paths.

@@ -33,6 +33,7 @@ const openMail = new Set();
 const terminals = new Map();  // lower-case name -> view
 let stageMode = 'terminal';   // 'terminal' | 'history'
 let historySig = '';
+let historyOf = '';           // Whose conversation the history view holds.
 const openHistoryTools = new Set();
 let draggingName = null;
 let reorderPending = false;
@@ -324,6 +325,12 @@ function renderRemote(list, query) {
 function renderStage() {
   const agent = current();
   const remote = currentRemote();
+  const shown = agent || remote ? (agent || remote).name.toLowerCase() : '';
+  if (historyOf !== shown) {  // At once: until the next answer, or without one, it is still the other agent's.
+    historyOf = shown;
+    historySig = '';
+    $('history-view').replaceChildren();
+  }
   $('stage-title').textContent = agent ? agent.name : remote ? remote.name : '—';
   document.querySelector('.pane.stage').classList.toggle('remote', Boolean(remote));
   $('stage-peer').hidden = !remote;
@@ -454,7 +461,8 @@ function renderRemoteStage(remote, canHistory) {
     askRemote();
   }
   const {data, problem} = remoteView;
-  const history = canHistory && remoteMode === 'history';
+  const history = canHistory && remoteMode === 'history' && !(data && !data.supported);
+  $('stage-mode').hidden = !canHistory || Boolean(data && !data.supported);
   $('mode-term').classList.toggle('on', !history);
   $('mode-history').classList.toggle('on', history);
   $('terminals').hidden = true;
