@@ -132,7 +132,7 @@ def peer_command(args, hub: Hub) -> int:
             raise PeerError(f"{label} is not paired with this PC")
         if args.access == peers.FULL and config.peers[label].access != peers.FULL:
             print(f"With full access, {label} can read the conversations and screens of this PC's agents, "
-                  "secrets in them included,\nand can give them instructions and approve what they ask for. "
+                  "secrets in them included,\ncan see who writes to whom here and about what, and can give them instructions and approve what they ask for. "
                   f"So {label}, or anyone who takes it over,\ncan run commands on this PC.")
             if not confirm(f"Give {label} full access? [y/N] "):  # On purpose no option that skips this.
                 raise HubError("not confirmed by a person at the keyboard; nothing was changed")

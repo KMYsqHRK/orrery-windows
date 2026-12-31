@@ -368,6 +368,33 @@ class Hub:
         oldest = rows[-1][0]
         return list(reversed(self._messages("m.id>=?", (oldest,), limit)))
 
+    def mail_among_us(self, asker: str, seconds: float, limit: int) -> list[dict]:
+        """The latest mail between agents of this PC, oldest first, for the graph
+        of the paired PC ``asker``: who wrote to whom, but not what.
+
+        Without mail that ``asker`` got too: it has that already.
+        """
+        clock = datetime.now(timezone.utc)
+        mails: dict[int, dict] = {}
+        for row in self.db.execute(
+                "SELECT m.id, m.subject, m.importance, m.created_ts, s.name AS sender, a.name AS recipient"
+                " FROM (SELECT * FROM messages m WHERE m.created_ts>=?"
+                "  AND m.id>(SELECT MAX(id) FROM messages)-1000"  # Not all there ever was.
+                "  AND EXISTS (SELECT 1 FROM agents s WHERE s.id=m.sender_id AND s.peer IS NULL)"
+                "  AND EXISTS (SELECT 1 FROM message_recipients r JOIN agents a ON a.id=r.agent_id"
+                "   WHERE r.message_id=m.id AND a.peer IS NULL)"
+                "  AND NOT EXISTS (SELECT 1 FROM message_recipients r JOIN agents a ON a.id=r.agent_id"
+                "   WHERE r.message_id=m.id AND a.peer=?)"
+                "  ORDER BY m.id DESC LIMIT ?) m"
+                " JOIN agents s ON s.id=m.sender_id JOIN message_recipients r ON r.message_id=m.id"
+                " JOIN agents a ON a.id=r.agent_id WHERE a.peer IS NULL ORDER BY m.id, r.rowid",
+                (now(-seconds), asker, limit)):
+            # As an age, not a time: the two PCs' clocks may differ.
+            age = max(0.0, (clock - datetime.fromisoformat(row["created_ts"])).total_seconds())
+            mails.setdefault(row["id"], {"id": row["id"], "from": row["sender"], "to": [], "age": age,
+                                         "subject": row["subject"], "importance": row["importance"]})["to"].append(row["recipient"])
+        return list(mails.values())
+
     def pending_notifications(self, renotify_before: str | None = None) -> list[dict]:
         """Unread mail nobody has been told about yet, for the host's dispatcher.
 

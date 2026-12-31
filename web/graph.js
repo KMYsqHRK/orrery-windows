@@ -7,6 +7,7 @@
 //   const view = OrreryGraph.createView(svg, model, {large, onPick});
 //   model.setState(state);      after every /api/state
 //   model.addMail(messages);    after every /api/mail/recent
+//   model.addRemoteMail(mail);  after every /api/remote-mail
 //   view.start(); view.stop();  a view that is not on screen should not run
 //
 // The motion is a sketch of physics, no more: agents push each other off
@@ -61,8 +62,7 @@ window.OrreryGraph = (function () {
   function createModel() {
     const listeners = new Set();
     const links = new Map();   // "a\nb" -> {a, b, ts}
-    const seen = new Set();    // Mail ids.
-    let primed = false;        // The first list is history: nothing flies.
+    const seen = new Map();    // Computer whose hub the mail is in ('': this one) -> mail ids.
     const model = {
       agents: new Map(), groups: new Map(), links, selected: null,
 
@@ -101,12 +101,19 @@ window.OrreryGraph = (function () {
         for (const listener of listeners) listener.changed();
       },
 
-      addMail(messages) {
+      addRemoteMail(mail) {
+        for (const [peer, messages] of Object.entries(mail)) model.addMail(messages, peer);
+      },
+
+      addMail(messages, hub = '') {
+        const primed = seen.has(hub);  // The first list is history: nothing flies.
+        if (!primed) seen.set(hub, new Set());
+        const known = seen.get(hub);
         const now = Date.now();
         const flights = [];
         for (const m of [...messages].sort((a, b) => a.id - b.id)) {
-          if (seen.has(m.id)) continue;
-          seen.add(m.id);
+          if (known.has(m.id)) continue;
+          known.add(m.id);
           const ts = Date.parse(m.ts), from = key(m.sender);
           if (!Number.isFinite(ts)) continue;
           for (const to of new Set(String(m.recipients || '').split(', ').map(key))) {
@@ -119,7 +126,6 @@ window.OrreryGraph = (function () {
             }
           }
         }
-        primed = true;
         if (!flights.length && !links.size) return;
         for (const listener of listeners) listener.mail(flights);
       },

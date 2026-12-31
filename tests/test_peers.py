@@ -18,13 +18,14 @@ import tempfile
 import time
 import unittest
 import uuid
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
 WINDOWS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WINDOWS))
 from hub import cli, db as hub_db  # noqa: E402
-from hub.db import Hub, HubError, POSTMASTER  # noqa: E402
+from hub.db import Hub, HubError, POSTMASTER, now as hub_now  # noqa: E402
 
 try:
     import aiohttp
@@ -634,6 +635,69 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
         self.one.allow("pc2", "full")
         (self.one.state / "peers.json").write_text("{", encoding="utf-8")
         self.assertEqual(await refusal(), "no_access")
+
+    async def test_mail_there_is_for_full_access(self):
+        hub = self.one.hub
+        for name in ("carol", "dave"):
+            hub.register(name)
+        hub.send("alice", "carol", "first", "the body stays here", importance="high")
+        await self.connect()
+
+        async def asked():
+            """What pc2's pages get, once it has asked pc1 again."""
+            self.two.link.next_mail.clear()
+            self.two.link.remote_mail()
+            await asyncio.gather(*self.two.link.mail_tasks.values())
+            return self.two.link.remote_mail()
+
+        await until(lambda: "pc1" in self.two.link.connected)
+        self.assertEqual(await asked(), {})
+        with self.assertRaisesRegex(Refused, "no_access"):
+            await self.two.client(self.one).mail()
+        self.one.allow("pc2", "full")
+        await until(lambda: self.one.link.config.peers["pc2"].access == "full" and self.one.link.runner)
+        await until(lambda: "pc1" in self.two.link.connected)
+        [seen] = (await asked())["pc1"]
+        self.assertEqual({**seen, "id": 0, "ts": ""}, dict(
+            id=0, sender="alice@pc1", recipients="carol@pc1", subject="first", importance="high", ts=""))
+        self.assertLess(abs(datetime.fromisoformat(seen["ts"]).timestamp() - time.time()), 30)
+        raw = await self.two.client(self.one).request("GET", "/api/peer/mail")
+        self.assertNotIn("the body", json.dumps(raw))
+
+        # What pc2 got itself it draws already; the rest of a list of recipients stays.
+        hub.send("alice", ["carol", "bob@pc2"], "both", "x")
+        hub.receive("pc2", mail(to=["alice"], subject="from pc2", ts=hub_now()))
+        hub.sync_remote("pc3", [dict(name="eve")])
+        hub.receive("pc3", mail(to=["alice"], subject="from pc3", ts=hub_now(), **{"from": "eve"}))
+        hub.send("alice", ["dave", "eve@pc3"], "partly", "x")
+        hub.send("alice", "eve@pc3", "to pc3", "x")
+        self.assertEqual([(m["subject"], m["recipients"]) for m in (await asked())["pc1"]],
+                         [("first", "carol@pc1"), ("partly", "dave@pc1")])
+        self.one.link.roster_here = lambda: {"alice", "carol"}  # dave was removed from the roster.
+        self.assertEqual([m["subject"] for m in (await asked())["pc1"]], ["first"])
+        self.one.link.roster_here = None
+        with hub.write() as db:
+            db.execute("UPDATE messages SET created_ts=? WHERE subject='first'", (hub_now(-3600),))
+        self.assertEqual([m["subject"] for m in (await asked())["pc1"]], ["partly"])
+
+        good = dict(id=1, age=5, subject="a\x1bb", to=["x"], importance="loud") | {"from": "y"}
+        odd = [None, [], 1, "x", {}, dict(good, id="1"), dict(good, id=True), dict(good, age=float("nan")),
+               dict(good, age=-1), dict(good, age=1e300), dict(good, to="x"), dict(good, to=["x@y"]), dict(good, to=[]), dict(good, to=["x"] * 17),
+               dict(good, subject=None), dict(good, **{"from": "a, b"}), good]
+        with mock.patch.object(Client, "request", return_value=dict(protocol=1, mail=odd)):
+            [only] = await self.two.client(self.one).mail()
+        self.assertEqual((only["subject"], only["importance"]), ("ab", "normal"))
+
+        for problem, left in ((Unreachable, ["pc1"]), (Busy, ["pc1"]), (NotTrusted, [])):  # Unpaired there.
+            with mock.patch.object(Client, "request", side_effect=problem("x")):
+                self.assertEqual(list(await asked()), left, problem)
+        self.assertEqual(list(await asked()), ["pc1"])
+
+        # With no page asking, nothing is fetched; taken back, nothing is kept.
+        self.assertEqual(self.two.link.mail_tasks, {})
+        self.one.link.reload = mock.AsyncMock()
+        self.one.allow("pc2", "mail")
+        self.assertEqual(await asked(), {})
 
     async def test_why_an_agent_cannot_be_viewed(self):
         async def problem(address="alice@pc1"):
