@@ -214,4 +214,3 @@ dialog h2{font-family:var(--serif);margin:0 0 12px;font-size:18px}
 .md hr{border:0;border-top:1px solid var(--hair);margin:10px 0}
 .md table{border-collapse:collapse;margin:6px 0;max-width:100%;display:block;overflow-x:auto}
 .md th,.md td{border:1px solid var(--hair);padding:3px 8px;font-size:.95em}
-.md img{max-width:100%}
