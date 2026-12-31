@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 
 
-def pick_folder(initial: str | None = None, title: str = "作業フォルダを選ぶ") -> str | None:
+def pick_folder(initial: str | None = None, title: str = "Choose a working folder") -> str | None:
     """Block until a folder is chosen; None when the dialog is cancelled."""
     import tkinter
     from tkinter import filedialog

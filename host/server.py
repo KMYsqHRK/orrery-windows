@@ -60,18 +60,18 @@ TOKEN_COOKIE = "orrery_token"
 TOKEN_MAX_AGE = 30 * 24 * 60 * 60
 WILDCARD_HOSTS = frozenset({"0.0.0.0", "::", "[::]"})
 AUTH_REQUIRED_HTML = (
-    "<!doctype html><html lang='ja'><head><meta charset='utf-8'>"
+    "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-    "<title>ORRERY · 認証が必要です</title>"
+    "<title>ORRERY · Sign-in required</title>"
     "<style>body{background:#0b0d11;color:#ece5d6;font-family:system-ui,sans-serif;"
     "display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px}"
     "main{max-width:460px;background:#111419;border:1px solid rgba(236,229,214,.12);"
     "border-radius:10px;padding:20px 22px;line-height:1.7}"
     "h1{margin:0 0 10px;font-size:18px;color:#f2b65a}"
     "code{background:#161a21;padding:2px 6px;border-radius:4px}</style></head>"
-    "<body><main><h1>認証が必要です</h1>"
-    "<p>PC 側の起動ログに表示された <code>?token=...</code> 付きの URL から開いてください。"
-    "一度開くと Cookie に保存され、次回からは通常の URL で入れます。</p></main></body></html>"
+    "<body><main><h1>Sign-in required</h1>"
+    "<p>Open the URL with <code>?token=...</code> that the host printed when it started on the PC. "
+    "It is then kept in a cookie, and the plain URL works from the next time.</p></main></body></html>"
 )
 
 
@@ -392,7 +392,7 @@ async def reorder_agents(request):
 async def pick_folder(request):
     """Open Windows' folder dialog on this desktop; answer with the chosen path or null."""
     if not _is_local_request(request):
-        return error("リモート接続からはフォルダ選択ダイアログを使えません。PC上のパスを直接入力してください。", 409)
+        return error("The folder dialog opens only on the PC itself. Type the path of a folder on that PC.", 409)
     settings = request.app[SETTINGS]
     if settings["picking"]:
         return error("a folder dialog is already open", 409)

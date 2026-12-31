@@ -44,7 +44,7 @@ const OrreryLauncher = (() => {
     const lit = EFFORTS.indexOf(effort) + 1;  // "none" lights no bar.
     const box = el('span', {className: 'ol-pips'}, ...EFFORTS.map((_, i) => el('i', {className: i < lit ? 'on' : ''})));
     box.setAttribute('role', 'img');
-    box.setAttribute('aria-label', `エフォート: ${effort}`);
+    box.setAttribute('aria-label', `Effort: ${effort}`);
     return box;
   }
 
@@ -53,11 +53,11 @@ const OrreryLauncher = (() => {
     let program = '', model = '', effort = '', sheet = '', busy = false;
 
     const name = el('input', {className: 'ol-name', name: 'name', autocomplete: 'off', spellcheck: false,
-      pattern: '[A-Za-z][A-Za-z0-9_.\\-]{0,63}', placeholder: '名前（空欄なら自動）',
-      title: '空欄なら偉人の名前から選びます。付けるなら、英字で始まる 64 文字以内の英数字と _ . -'});
-    name.setAttribute('aria-label', '名前');
-    const cancel = el('button', {type: 'button', className: 'ol-round ol-close', title: '閉じる'}, icon('close'));
-    cancel.setAttribute('aria-label', '閉じる');
+      pattern: '[A-Za-z][A-Za-z0-9_.\\-]{0,63}', placeholder: 'Name (blank: chosen for you)',
+      title: 'Blank picks the name of a scientist. Otherwise start with a letter, then up to 63 letters, digits, _ . or -'});
+    name.setAttribute('aria-label', 'Name');
+    const cancel = el('button', {type: 'button', className: 'ol-round ol-close', title: 'Close'}, icon('close'));
+    cancel.setAttribute('aria-label', 'Close');
     const chip = (kind) => {
       const button = el('button', {type: 'button', className: `ol-chip ol-chip-${kind}`});
       button.setAttribute('aria-expanded', 'false');
@@ -65,8 +65,8 @@ const OrreryLauncher = (() => {
       return button;
     };
     const chips = {model: chip('model'), folder: chip('folder')};
-    const resume = el('button', {type: 'button', className: 'ol-chip', title: 'そのフォルダの直前の会話を続ける'},
-      icon('history'), el('span', {textContent: '会話を続ける'}));
+    const resume = el('button', {type: 'button', className: 'ol-chip', title: 'Continue the last conversation in that folder'},
+      icon('history'), el('span', {textContent: 'Continue'}));
     resume.setAttribute('aria-pressed', 'false');
     resume.addEventListener('click', () => resume.setAttribute('aria-pressed', String(!resuming())));
     const resuming = () => resume.getAttribute('aria-pressed') === 'true';
@@ -79,26 +79,26 @@ const OrreryLauncher = (() => {
     tabs.setAttribute('role', 'group');
     tabs.setAttribute('aria-label', 'CLI');
     const search = el('input', {type: 'search', autocomplete: 'off', spellcheck: false, maxLength: 200});
-    search.setAttribute('aria-label', 'モデルを探す・名前を入力');
+    search.setAttribute('aria-label', 'Search models or type a name');
     const models = el('div', {className: 'ol-list'});
     models.setAttribute('role', 'radiogroup');
-    models.setAttribute('aria-label', 'モデル');
+    models.setAttribute('aria-label', 'Models');
     const hint = el('p', {className: 'ol-hint'});
     const range = el('input', {type: 'range', className: 'ol-range', min: 0, step: 1});
-    range.setAttribute('aria-label', 'エフォート');
+    range.setAttribute('aria-label', 'Effort');
     const stops = el('span', {className: 'ol-stops'});
     const word = el('span', {className: 'ol-word'});
     word.setAttribute('aria-hidden', 'true');
-    const reset = el('button', {type: 'button', className: 'ol-round', title: '既定に戻す'}, icon('reset'));
-    reset.setAttribute('aria-label', 'エフォートを既定に戻す');
+    const reset = el('button', {type: 'button', className: 'ol-round', title: 'Back to the default'}, icon('reset'));
+    reset.setAttribute('aria-label', 'Back to the default effort');
     const slider = el('div', {className: 'ol-slider'}, stops, el('span', {className: 'ol-thumb'}), range);
-    const effortRow = el('div', {className: 'ol-effort'}, el('span', {className: 'ol-label', textContent: 'エフォート'}),
+    const effortRow = el('div', {className: 'ol-effort'}, el('span', {className: 'ol-label', textContent: 'Effort'}),
       slider, word, reset);
 
     // Folder -------------------------------------------------------------
     const path = el('input', {autocomplete: 'off', spellcheck: false, placeholder: 'C:\\path\\to\\project'});
-    path.setAttribute('aria-label', '作業フォルダ（PC 上のパス）');
-    const browse = el('button', {type: 'button', className: 'ol-plain', textContent: '参照…', hidden: !pickFolder});
+    path.setAttribute('aria-label', 'Working folder (a path on the PC)');
+    const browse = el('button', {type: 'button', className: 'ol-plain', textContent: 'Browse…', hidden: !pickFolder});
     const recent = el('div', {className: 'ol-list ol-folders'});
 
     const sheets = {
@@ -107,8 +107,8 @@ const OrreryLauncher = (() => {
       folder: el('section', {className: 'ol-card ol-sheet', hidden: true},
         el('div', {className: 'ol-path'}, el('label', {className: 'ol-search'}, icon('folder'), path), browse), recent),
     };
-    sheets.model.setAttribute('aria-label', 'モデルとエフォート');
-    sheets.folder.setAttribute('aria-label', '作業フォルダ');
+    sheets.model.setAttribute('aria-label', 'Model and effort');
+    sheets.folder.setAttribute('aria-label', 'Working folder');
     const form = el('form', {method: 'dialog', className: 'ol-form'},
       el('div', {className: 'ol-card ol-main'}, name, cancel,
         el('div', {className: 'ol-row'}, chips.model, chips.folder, resume, submit), error),
@@ -155,7 +155,7 @@ const OrreryLauncher = (() => {
     function renderTabs() {
       tabs.replaceChildren(...adapters.map((a) => {
         const missing = a.available === false;
-        const tab = el('button', {type: 'button', disabled: missing, title: missing ? `${a.label}（見つかりません）` : a.label},
+        const tab = el('button', {type: 'button', disabled: missing, title: missing ? `${a.label} (not found)` : a.label},
           brand(a), el('span', {textContent: a.label}));
         tab.setAttribute('aria-pressed', String(a.id === program));
         tab.addEventListener('click', () => {
@@ -189,9 +189,9 @@ const OrreryLauncher = (() => {
     function renderModels() {
       const adapter = adapterOf(program) || {}, typed = search.value.trim();
       const list = found(), rows = list.map((m) => row(m.id, m.label, m.label.toLowerCase() === m.id.toLowerCase() ? '' : m.id));
-      if (!typed) rows.unshift(row('', '既定', 'CLI の設定のまま'));
-      if (model && !chosen() && model !== typed) rows.push(row(model, model, '入力した名前'));
-      if (typed && !list.some((m) => m.id === typed)) rows.push(row(typed, typed, 'この名前を使う'));
+      if (!typed) rows.unshift(row('', 'Default', 'As the CLI is set'));
+      if (model && !chosen() && model !== typed) rows.push(row(model, model, 'Name you typed'));
+      if (typed && !list.some((m) => m.id === typed)) rows.push(row(typed, typed, 'Use this name'));
       const top = models.scrollTop;
       models.replaceChildren(...rows);
       models.scrollTop = top;
@@ -206,8 +206,8 @@ const OrreryLauncher = (() => {
       effortRow.hidden = !levels.length;
       range.max = Math.max(0, levels.length - 1);
       range.value = at < 0 ? Math.floor(levels.length / 2) : at;
-      range.setAttribute('aria-valuetext', effort || '既定');
-      word.textContent = effort || '既定';
+      range.setAttribute('aria-valuetext', effort || 'default');
+      word.textContent = effort || 'default';
       reset.disabled = !effort;
       slider.classList.toggle('unset', at < 0);
       slider.style.setProperty('--at', at < 0 ? Number(range.value) / last : at / last);
@@ -220,14 +220,14 @@ const OrreryLauncher = (() => {
 
     function renderChips() {
       const adapter = adapterOf(program), own = chosen();
-      const label = own ? own.label : model.split('/').pop() || model || (adapter ? adapter.label : 'モデル');
-      const about = [adapter && adapter.label, model || '既定のモデル', effort && `エフォート ${effort}`].filter(Boolean).join(' · ');
+      const label = own ? own.label : model.split('/').pop() || model || (adapter ? adapter.label : 'Model');
+      const about = [adapter && adapter.label, model || 'default model', effort && `effort ${effort}`].filter(Boolean).join(' · ');
       chips.model.replaceChildren(brand(adapter), el('span', {textContent: label}), ...[pips(effort)].filter(Boolean));
       chips.model.title = about;
-      chips.model.setAttribute('aria-label', `モデルとエフォート: ${about}`);
+      chips.model.setAttribute('aria-label', `Model and effort: ${about}`);
       const cwd = path.value.trim();
-      chips.folder.replaceChildren(icon('folder'), el('span', {textContent: cwd.split(/[\\/]/).filter(Boolean).pop() || 'フォルダを選ぶ'}));
-      chips.folder.title = cwd || '作業フォルダ';
+      chips.folder.replaceChildren(icon('folder'), el('span', {textContent: cwd.split(/[\\/]/).filter(Boolean).pop() || 'Choose a folder'}));
+      chips.folder.title = cwd || 'Working folder';
       chips.folder.classList.toggle('missing', !cwd);
       submit.disabled = busy || !adapter;
     }
@@ -321,7 +321,7 @@ const OrreryLauncher = (() => {
       if (busy) return;
       if (!path.value.trim()) {
         openSheet('folder');
-        fail('作業フォルダを選んでください。');
+        fail('Choose a working folder.');
         return;
       }
       busy = true;

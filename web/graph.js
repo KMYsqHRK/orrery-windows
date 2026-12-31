@@ -72,7 +72,7 @@ window.OrreryGraph = (function () {
         const peers = [...new Set((state.remote_agents || []).map((a) => a.peer))].sort();
         // By name, so that a computer keeps its colour when another one joins.
         const taken = new Set();
-        model.groups = new Map([['', {id: '', label: peers.length ? state.node || 'この PC' : '', color: LOCAL_COLOR, online: true}]]);
+        model.groups = new Map([['', {id: '', label: peers.length ? state.node || 'this PC' : '', color: LOCAL_COLOR, online: true}]]);
         for (const peer of peers) {
           let index = hash(peer) % PEER_COLORS.length;
           for (let i = 0; i < PEER_COLORS.length && taken.has(index); i++) index = (index + 1) % PEER_COLORS.length;
@@ -212,7 +212,7 @@ window.OrreryGraph = (function () {
       for (const el of [node.blob, node.specks]) el.classList.toggle('off', !group.online);
       node.el.setAttribute('class', `og-node${agent.off ? ' off' : ''}${agent.work ? ' work' : ''}${agent.ask ? ' ask' : ''}`);
       node.el.style.setProperty('--pc', group.color);
-      const status = agent.ask ? '確認待ち' : agent.work ? '作業中' : agent.off ? (agent.group ? '未接続' : '停止') : agent.group ? '接続中' : '待機中';
+      const status = agent.ask ? 'needs you' : agent.work ? 'working' : agent.off ? (agent.group ? 'offline' : 'stopped') : agent.group ? 'connected' : 'waiting';
       node.el.setAttribute('aria-label', `${agent.name}、${status}`);
       const parts = [
         svg('title', {}, [agent.name, agent.note, agent.model || agent.provider.label, status].filter(Boolean).join(' · ')),
@@ -287,7 +287,7 @@ window.OrreryGraph = (function () {
         const cloud = clouds.get(group.id);
         cloud.anchor = anchor;
         cloud.pull = .035 * Math.min(1, 3 / Math.sqrt(count.get(group.id)));  // A crowd needs room.
-        cloud.label.textContent = group.label && (group.online ? group.label : `${group.label}（未接続）`);
+        cloud.label.textContent = group.label && (group.online ? group.label : `${group.label} (offline)`);
         cloud.label.style.fill = `rgb(${group.color})`;
         cloud.label.classList.toggle('off', !group.online);
       });
@@ -632,7 +632,7 @@ window.OrreryGraph = (function () {
     box.replaceChildren(...groups.map((group) => {
       const item = document.createElement('span'), dot = document.createElement('i');
       dot.style.background = `rgb(${group.color})`;
-      item.append(dot, group.online ? group.label : `${group.label}（未接続）`);
+      item.append(dot, group.online ? group.label : `${group.label} (offline)`);
       return item;
     }));
   }

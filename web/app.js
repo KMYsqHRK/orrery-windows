@@ -5,14 +5,14 @@
 
 const $ = (id) => document.getElementById(id);
 const ACTIVITY = {
-  idle: '待機中', busy: '作業中', attention: 'あなたの判断を待っています', starting: '起動中',
-  stopped: '停止', exited: '終了',
+  idle: 'waiting', busy: 'working', attention: 'needs you', starting: 'starting',
+  stopped: 'stopped', exited: 'exited',
 };
 const WAITING = {
-  'not running': '起動していません', 'typing a notice': '通知を入力中', busy: '作業が終わるのを待っています',
-  'needs you': 'あなたの判断が終わるのを待っています', starting: '起動を待っています',
-  'you typed in this terminal': 'このターミナルに入力があったため、次の待機まで待っています',
-  settling: 'まもなく通知します', 'wake limit reached': '1 時間に起こせる回数の上限に達しました',
+  'not running': 'not running', 'typing a notice': 'typing a notice', busy: 'until its work is done',
+  'needs you': 'until you have answered it', starting: 'until it has started',
+  'you typed in this terminal': 'you typed in this terminal; until it waits again',
+  settling: 'in a moment', 'wake limit reached': 'hourly wake limit reached',
 };
 const XTERM_THEME = {
   background: '#0b0d11', foreground: '#ece5d6', cursor: '#f2b65a', cursorAccent: '#0b0d11',
@@ -65,11 +65,11 @@ function flashCopied(btn, ms = 1200) {
   clearTimeout(btn._copyTimer);
   btn.innerHTML = CHECK_ICON;
   btn.classList.add('copied');
-  btn.title = 'コピーしました';
+  btn.title = 'Copied';
   btn._copyTimer = setTimeout(() => {
     btn.innerHTML = COPY_ICON;
     btn.classList.remove('copied');
-    btn.title = 'エージェント名をコピー';
+    btn.title = 'Copy agent name';
   }, ms);
 }
 
@@ -77,8 +77,8 @@ function makeCopyButton(name) {
   const btn = el('button', {
     type: 'button',
     className: 'copy-btn',
-    title: 'エージェント名をコピー',
-    ariaLabel: `${name} をコピー`,
+    title: 'Copy agent name',
+    ariaLabel: `Copy ${name}`,
   });
   btn.innerHTML = COPY_ICON;
   if (copiedCard && same(copiedCard.name, name)) {
@@ -189,7 +189,7 @@ async function persistOrder(names) {
   try {
     await api('POST', '/api/agents/reorder', {names});
   } catch (error) {
-    showNotice(`並び順の保存に失敗しました: ${error.message}`);
+    showNotice(`Could not save the order: ${error.message}`);
   } finally {
     reorderPending = false;
     refresh();
@@ -225,16 +225,16 @@ function renderRoster() {
     if (query && !haystack.includes(query)) continue;
     const s = stateOf(agent);
     const badges = el('span', {className: 'badges'});
-    if (agent.paused) badges.append(el('span', {className: 'tag warn', textContent: 'PAUSED', title: '1 時間に起こせる回数の上限に達しました。時間が経つと再開します。'}));
+    if (agent.paused) badges.append(el('span', {className: 'tag warn', textContent: 'PAUSED', title: 'Hourly wake limit reached. It resumes by itself later.'}));
     if (agent.queued) badges.append(el('span', {className: 'tag', textContent: `✉ ${agent.queued}`,
-      title: `配送待ち: ${WAITING[agent.waiting] || agent.waiting || '待機中になったら通知します'}`}));
-    if (agent.unread) badges.append(el('span', {className: 'badge', textContent: agent.unread, title: '未読メール'}));
+      title: `Mail held back: ${WAITING[agent.waiting] || agent.waiting || 'until it waits for input'}`}));
+    if (agent.unread) badges.append(el('span', {className: 'badge', textContent: agent.unread, title: 'Unread mail'}));
     const engineRow = el('span', {className: 'chips-row'},
       styledChip(agent.program, engineLabel(agent.program)));
     if (modelOf(agent) || effortOf(agent)) {
       engineRow.append(el('span', {className: 'chip model',
-        title: `モデル: ${modelOf(agent) || '既定'}${effortOf(agent) ? ` · エフォート: ${effortOf(agent)}` : ''}`},
-      el('span', {textContent: shortModel(agent) || '既定'}), OrreryLauncher.pips(effortOf(agent))));
+        title: `Model: ${modelOf(agent) || 'default'}${effortOf(agent) ? ` · effort: ${effortOf(agent)}` : ''}`},
+      el('span', {textContent: shortModel(agent) || 'default'}), OrreryLauncher.pips(effortOf(agent))));
     }
     const nameRow = el('span', {className: 'cname-row'},
       el('span', {className: 'cname', textContent: agent.name}),
@@ -302,11 +302,11 @@ function renderRemote(list, query) {
   for (const agent of shown) {
     if (agent.peer !== peer) {
       peer = agent.peer;
-      list.append(el('li', {className: 'cards-sep', textContent: peer, title: `ペアの PC: ${peer}`}));
+      list.append(el('li', {className: 'cards-sep', textContent: peer, title: `Paired PC: ${peer}`}));
     }
     const card = el('li', {
       className: `card remote${agent.connected ? '' : ' offline'}${same(agent.name, selected) ? ' selected' : ''}`,
-      title: `${agent.name} の会話と画面、メールを表示`,
+      title: `Show ${agent.name}: conversation, screen and mail`,
     },
       face(agent.name),
       el('span', {className: 'cname-row'},
@@ -315,7 +315,7 @@ function renderRemote(list, query) {
       el('span', {className: 'line'},
         styledChip(agent.program || '', engineLabel(agent.program) || 'AGENT'),
         el('span', {className: `dot ${agent.connected ? 'idle' : 'stopped'}`}),
-        el('span', {className: 'text', textContent: agent.connected ? '接続中' : '未接続'})));
+        el('span', {className: 'text', textContent: agent.connected ? 'connected' : 'offline'})));
     card.addEventListener('click', () => pickRemote(agent.name));
     list.append(card);
   }
@@ -327,12 +327,12 @@ function renderStage() {
   $('stage-title').textContent = agent ? agent.name : remote ? remote.name : '—';
   document.querySelector('.pane.stage').classList.toggle('remote', Boolean(remote));
   $('stage-peer').hidden = !remote;
-  $('stage-peer').textContent = remote ? `別の PC: ${remote.peer}` : '';
+  $('stage-peer').textContent = remote ? `on ${remote.peer}` : '';
   const copyBtn = $('btn-copy-name');
   copyBtn.hidden = !agent && !remote;
   if ((agent || remote) && !copyBtn.classList.contains('copied')) {
     copyBtn.innerHTML = COPY_ICON;
-    copyBtn.setAttribute('aria-label', `${(agent || remote).name} をコピー`);
+    copyBtn.setAttribute('aria-label', `Copy ${(agent || remote).name}`);
   }
   $('stage-meta').textContent = agent
     ? [programLabel(agent.program), modelOf(agent), effortOf(agent), ACTIVITY[stateOf(agent)] || stateOf(agent), agent.cwd]
@@ -390,8 +390,8 @@ function renderHistory(name, user, msgs, force) {
   const prevScrollTop = box.scrollTop;
   box.replaceChildren();
   if (!msgs.length) {
-    box.append(el('p', {className: 'h-empty', textContent: name.includes('@') ? 'まだ会話履歴がありません。'
-      : 'まだ会話履歴がありません。プロンプトを送るとここに表示されます。'}));
+    box.append(el('p', {className: 'h-empty', textContent: name.includes('@') ? 'No conversation yet.'
+      : 'No conversation yet. Send a prompt and it shows up here.'}));
     return;
   }
   msgs.forEach((m, idx) => {
@@ -409,7 +409,7 @@ function renderHistory(name, user, msgs, force) {
       det.addEventListener('toggle', () => {
         if (det.open) openHistoryTools.add(tkey); else openHistoryTools.delete(tkey);
       });
-      det.append(el('summary', {textContent: `ツール呼び出し (${m.tools.length}件)`}));
+      det.append(el('summary', {textContent: `Tool calls (${m.tools.length})`}));
       const ul = el('ul');
       for (const t of m.tools) {
         ul.append(el('li', {}, el('code', {textContent: t.name}), t.summary ? ` ${t.summary}` : ''));
@@ -434,17 +434,17 @@ let remoteAsking = null;     // The view being asked for.
 /** Why there is nothing, or nothing new, to see: what to say, and a command that helps. */
 function remoteProblem(problem, peer) {
   switch (problem) {
-    case 'no_access': return [`${peer} が、この PC に会話と画面を見ることを許可していません。許可するには、${peer} で次を実行します。注意書きが出るので、読んでから決めてください。`,
-      `python hub\\cli.py peer access ${state.node || '<この PC の名前>'} full`];
-    case 'no_such_agent': return [`${peer} の一覧に、このエージェントはもういません。`];
-    case 'not_paired': return [`${peer} は、この PC とペアになっていません。`];
-    case 'outdated': return [`${peer} の PC の更新が必要です。ORRERY を更新して host を再起動すると見られます。メールは今までどおり使えます。`];
-    case 'offline': return [`${peer} に接続できません。電源とネットワークを確認してください。`];
-    case 'untrusted': return [`${peer} が、この PC との接続を受け付けません。${peer} の host が再起動中でなければ、この PC で次を実行して原因を確認してください。`,
+    case 'no_access': return [`${peer} does not let this PC see its conversations and screens. To allow it, run this on ${peer}, and read the warning it shows before you answer:`,
+      `python hub\\cli.py peer access ${state.node || '<name of this PC>'} full`];
+    case 'no_such_agent': return [`This agent is no longer in the roster of ${peer}.`];
+    case 'not_paired': return [`${peer} is not paired with this PC.`];
+    case 'outdated': return [`ORRERY on ${peer} is too old for this. Update it there and restart its host. Mail works as before.`];
+    case 'offline': return [`Cannot reach ${peer}. Check that it is on and connected to the network.`];
+    case 'untrusted': return [`${peer} does not accept the connection from this PC. Unless its host is just restarting, run this here to see why:`,
       'python hub\\cli.py peer status'];
-    case 'failed': return [`${peer} から読み込めませんでした。自動でもう一度試します。`];
+    case 'failed': return [`Could not load this from ${peer}. Trying again by itself.`];
     // Not an answer of the view: this page is newer than its host, or the host is gone.
-    default: return ['この PC の host から読み込めませんでした。ORRERY を更新したあとなら、この PC の host を再起動してください。'];
+    default: return ['Could not load this from the host on this PC. If ORRERY was just updated, restart the host here.'];
   }
 }
 
@@ -462,12 +462,12 @@ function renderRemoteStage(remote, canHistory) {
   $('remote-screen').hidden = history;
   const activity = data && (data.status === 'running' ? data.activity : data.status);
   $('stage-meta').textContent = [programLabel(remote.program),
-    activity && (activity === 'attention' ? `${remote.peer} で判断を待っています` : ACTIVITY[activity] || activity),
-    '閲覧のみ'].filter(Boolean).join(' · ');
+    activity && (activity === 'attention' ? `needs an answer on ${remote.peer}` : ACTIVITY[activity] || activity),
+    'view only'].filter(Boolean).join(' · ');
 
   const note = $('remote-note');
   const [text, command] = problem ? remoteProblem(problem, remote.peer) : [''];
-  const shown = text + (problem && data ? '（下は、最後に読み込めた内容です）' : '');
+  const shown = text + (problem && data ? ' (Below is what was loaded last.)' : '');
   note.hidden = !problem;
   if (note.dataset.shown !== shown + command) {  // Leave a selection in it alone.
     note.dataset.shown = shown + command;
@@ -475,12 +475,12 @@ function renderRemoteStage(remote, canHistory) {
   }
   if (!data) {
     historySig = '';
-    $('history-view').replaceChildren(el('p', {className: 'h-empty', textContent: problem ? '表示できる内容がありません。' : '読み込んでいます…'}));
-    $('remote-screen').textContent = problem ? '' : '読み込んでいます…';
+    $('history-view').replaceChildren(el('p', {className: 'h-empty', textContent: problem ? 'Nothing to show.' : 'Loading…'}));
+    $('remote-screen').textContent = problem ? '' : 'Loading…';
     return;
   }
   if (history) renderHistory(remote.name, 'USER', data.messages, false);
-  const screen = data.rows.join('\n').trimEnd() || '（画面には何も表示されていません）';
+  const screen = data.rows.join('\n').trimEnd() || '(the screen is empty)';
   if ($('remote-screen').textContent !== screen) $('remote-screen').textContent = screen;
 }
 
@@ -673,8 +673,8 @@ $('prompt').addEventListener('paste', (event) => {
   const view = currentView();
   const sent = Boolean(view && view.synced) && pasteImage(view);
   const note = $('composer-note');
-  note.textContent = sent ? '📎 画像をエージェントの入力欄に添付しました。続けて書いて送れます。'
-    : '画像を添付できませんでした（ターミナルに接続していません）。';
+  note.textContent = sent ? '📎 Image attached to the agent\'s prompt. Write on and send.'
+    : 'Could not attach the image (not connected to the terminal).';
   note.hidden = false;
   clearTimeout(noteTimer);
   noteTimer = setTimeout(hideNote, 6000);
@@ -741,7 +741,7 @@ function renderMail() {
     });
     list.append(item);
   }
-  if (!shown.length) list.append(el('li', {className: 'hint', textContent: 'まだメールはありません。'}));
+  if (!shown.length) list.append(el('li', {className: 'hint', textContent: 'No mail yet.'}));
 }
 
 // Graph ------------------------------------------------------------------
@@ -791,13 +791,13 @@ async function refresh() {
     if (reorderPending || seq !== stateSeq) return;
     state = nextState;
   } catch (error) {
-    showNotice(`host に接続できません: ${error.message}`);
+    showNotice(`Cannot reach the host: ${error.message}`);
     return;
   }
   if (state.agy_hub === false || state.agy_hub === 'other') {
     const message = state.agy_hub === 'other'
-      ? 'Antigravity の orrery-hub が、このフォルダではない hub を起動する設定になっています。'
-      : 'Antigravity に orrery-hub が登録されていません。';
+      ? 'orrery-hub in Antigravity is set to start the hub of another folder.'
+      : 'orrery-hub is not registered in Antigravity.';
     showNotice(message, 'REGISTER', async () => {
       await api('POST', '/api/agy/register-hub');
       refresh();
@@ -884,7 +884,7 @@ $('btn-resume').addEventListener('click', () => act(`/api/agents/${encodeURIComp
 $('btn-stop').addEventListener('click', () => act(`/api/agents/${encodeURIComponent(selected)}/stop`));
 $('btn-remove').addEventListener('click', async () => {
   const name = selected;
-  if (!confirm(`${name} を roster から外します。動いていれば停止します。`)) return;
+  if (!confirm(`Remove ${name} from the roster? If it is running, it will be stopped.`)) return;
   try { await api('DELETE', `/api/agents/${encodeURIComponent(name)}`); } catch (error) { alert(error.message); }
   detach(name);
   selected = null;

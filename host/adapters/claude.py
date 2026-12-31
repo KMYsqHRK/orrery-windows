@@ -81,7 +81,7 @@ def _append_record(items: list[dict], raw: str) -> None:
         return
     ts = str(rec.get("timestamp") or "")
     if rec.get("isCompactSummary"):
-        items.append({"role": "system", "text": "— 会話が要約されました —", "tools": [], "ts": ts, "truncated": False})
+        items.append({"role": "system", "text": "— conversation compacted —", "tools": [], "ts": ts, "truncated": False})
         return
     rec_type = rec.get("type")
     if rec_type not in ("user", "assistant"):
@@ -186,8 +186,8 @@ class ClaudeAdapter(AgentAdapter):
     }
     exe_env = "ORRERY_CLAUDE"
     supports_model = True
-    model_placeholder = "モデルを探す・正式名を入力（claude-…）"
-    model_hint = "（最新）は、その系列に新しいモデルが出ると自動で切り替わります。"
+    model_placeholder = "Search models or type a full name (claude-…)"
+    model_hint = "(latest) moves to the newest model of its family by itself."
     efforts = EFFORTS
     supports_history = True
     image_paste_key = "\x1bv"
@@ -196,7 +196,7 @@ class ClaudeAdapter(AgentAdapter):
     client_keywords = ("claude",)
 
     def available_models(self) -> list[dict]:
-        return ([dict(id=name, label=f"{name.capitalize()}（最新）", efforts=list(EFFORTS)) for name in MODEL_ALIASES]
+        return ([dict(id=name, label=f"{name.capitalize()} (latest)", efforts=list(EFFORTS)) for name in MODEL_ALIASES]
                 + [dict(id=name, label=version_label(name), efforts=list(efforts))
                    for name, efforts in MODEL_VERSIONS.items()])
 
