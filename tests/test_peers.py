@@ -682,11 +682,16 @@ class PeerLinkTest(unittest.IsolatedAsyncioTestCase):
 
         good = dict(id=1, age=5, subject="a\x1bb", to=["x"], importance="loud") | {"from": "y"}
         odd = [None, [], 1, "x", {}, dict(good, id="1"), dict(good, id=True), dict(good, age=float("nan")),
-               dict(good, age=-1), dict(good, age=1e300), dict(good, to="x"), dict(good, to=["x@y"]),
+               dict(good, age=-1), dict(good, age=1e300), dict(good, to="x"), dict(good, to=["x@y"]), dict(good, to=[]), dict(good, to=["x"] * 17),
                dict(good, subject=None), dict(good, **{"from": "a, b"}), good]
         with mock.patch.object(Client, "request", return_value=dict(protocol=1, mail=odd)):
             [only] = await self.two.client(self.one).mail()
         self.assertEqual((only["subject"], only["importance"]), ("ab", "normal"))
+
+        for problem, left in ((Unreachable, ["pc1"]), (Busy, ["pc1"]), (NotTrusted, [])):  # Unpaired there.
+            with mock.patch.object(Client, "request", side_effect=problem("x")):
+                self.assertEqual(list(await asked()), left, problem)
+        self.assertEqual(list(await asked()), ["pc1"])
 
         # With no page asking, nothing is fetched; taken back, nothing is kept.
         self.assertEqual(self.two.link.mail_tasks, {})

@@ -39,7 +39,7 @@ import aiohttp
 from aiohttp import web
 
 from host import peers
-from hub.db import IMPORTANCE, MAX_SUBJECT, Hub, HubError, check_name, now as hub_now
+from hub.db import IMPORTANCE, MAX_RECIPIENTS, MAX_SUBJECT, Hub, HubError, check_name, now as hub_now
 
 PROTOCOL = 1
 TICK = 1.0
@@ -165,7 +165,7 @@ def flight(row: object) -> dict | None:
     try:
         number, age, subject, to = row["id"], row["age"], row["subject"], row["to"]
         if (type(number) is not int or type(age) not in (int, float) or not 0 <= age <= 2 * MAIL_AGE
-                or not isinstance(subject, str) or not isinstance(to, list)):
+                or not isinstance(subject, str) or not isinstance(to, list) or not 0 < len(to) <= MAX_RECIPIENTS):
             return None
         sender, to = check_name(row["from"]), [check_name(name) for name in to]
     except (KeyError, TypeError, HubError):
@@ -621,7 +621,7 @@ class PeerLink:
         try:
             self.mail[label] = await client.mail()
             wait = MAIL_EVERY
-        except Refused:  # No longer ours to see, or never was.
+        except (Refused, NotTrusted):  # No longer ours to see, or never was.
             self.mail.pop(label, None)
         except (Unreachable, Busy):
             pass
