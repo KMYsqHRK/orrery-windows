@@ -358,8 +358,10 @@ function renderStage() {
   for (const [key, view] of terminals) view.el.hidden = !same(key, selected);
   if (remote) {
     renderRemoteStage(remote, canHistory);
+    renderRemoteControls(remote);
     return;
   }
+  for (const id of ['remote-ask', 'remote-composer', 'remote-result']) $(id).hidden = true;
   $('remote-note').hidden = $('remote-screen').hidden = true;
   remoteView = null;  // Nothing of it is kept once another agent is on stage.
   $('remote-screen').textContent = '';
@@ -437,6 +439,7 @@ const REMOTE_EVERY = 3000;
 let remoteMode = 'history';  // 'history' | 'terminal': that PC's screen as text.
 let remoteView = null;       // {name, data, problem}
 let remoteAsking = null;     // The view being asked for.
+let remoteTurn = 0;          // Only the answer to the latest request counts.
 
 /** Why there is nothing, or nothing new, to see: what to say, and a command that helps. */
 function remoteProblem(problem, peer) {
@@ -471,7 +474,7 @@ function renderRemoteStage(remote, canHistory) {
   const activity = data && (data.status === 'running' ? data.activity : data.status);
   $('stage-meta').textContent = [programLabel(remote.program),
     activity && (activity === 'attention' ? `needs an answer on ${remote.peer}` : ACTIVITY[activity] || activity),
-    'view only'].filter(Boolean).join(' · ');
+    data && !data.operable && 'view only until ORRERY is updated and restarted on both PCs'].filter(Boolean).join(' · ');
 
   const note = $('remote-note');
   const [text, command] = problem ? remoteProblem(problem, remote.peer) : [''];
@@ -492,19 +495,156 @@ function renderRemoteStage(remote, canHistory) {
   if ($('remote-screen').textContent !== screen) $('remote-screen').textContent = screen;
 }
 
-async function askRemote() {
-  const view = remoteView;
-  if (!view || remoteAsking === view || document.hidden) return;
-  remoteAsking = view;
+// Operating them ..........................................................
+// Everything here names the other PC, and shares no input with the agents of this one.
+
+const ANSWER_PAUSE = 800;       // A question that just came up is not answered by a click meant for the last one.
+const remoteDrafts = new Map(); // lower-case name -> {text, id}: id only while it is unknown whether it was done.
+let remoteDraftOf = '';         // Whose draft is in the box.
+let remoteAsked = '';           // The mark of the question on show.
+let remoteResult = null;        // {name, text}
+let remoteBusy = false;
+
+function operationId() {
+  return [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
+}
+
+function remoteDraft(name) {
+  const key = name.toLowerCase();
+  if (!remoteDrafts.has(key)) remoteDrafts.set(key, {text: '', id: ''});
+  return remoteDrafts.get(key);
+}
+
+function renderRemoteControls(remote) {
+  const {data} = remoteView;
+  const operable = Boolean(data && data.operable && data.status === 'running');
+  const asking = operable && Boolean(data.question);
+  const composer = $('remote-composer'), prompt = $('remote-prompt');
+  composer.hidden = !operable || asking;
+  if (remoteDraftOf !== remote.name) {
+    remoteDraftOf = remote.name;
+    prompt.value = remoteDraft(remote.name).text;
+    prompt.placeholder = `Runs on ${remote.peer}, not on this PC. ⏎ sends, ⇧⏎ starts a new line, Esc interrupts.`;
+    $('remote-composer-name').textContent = remote.name;
+    $('remote-send').textContent = `SEND TO ${remote.peer} ⏎`;
+  }
+  prompt.readOnly = $('remote-send').disabled = $('remote-interrupt').disabled = remoteBusy;
+
+  $('remote-ask').hidden = !asking;
+  if (!asking) remoteAsked = '';
+  else if (remoteAsked !== data.seen) renderQuestion(remote, data);
+  for (const button of $('remote-ask-keys').children) button.disabled = remoteBusy || Date.now() < Number(button.dataset.from);
+
+  const result = remoteResult && same(remoteResult.name, remote.name) ? remoteResult.text : '';
+  $('remote-result').hidden = !result;
+  if ($('remote-result').textContent !== result) $('remote-result').textContent = result;
+}
+
+function renderQuestion(remote, {question, seen}) {
+  remoteAsked = seen;
+  $('remote-ask-title').textContent = `${remote.name} asks. Your answer takes effect on ${remote.peer}:`;
+  $('remote-ask-text').textContent = question;
+  const numbers = new Set(question.split('\n').map((line) => /^[\s│]*(?:[❯>]\s*)?([1-9])\.\s/.exec(line)).filter(Boolean).map((m) => m[1]));
+  const keys = [...[...numbers].sort().map((n) => [n, n]), ...(/\(y\/n\)/i.test(question) ? [['Y', 'y'], ['N', 'n']] : []),
+    ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['⏎ ENTER', '\r'], ['ESC', '\x1b']];
+  $('remote-ask-keys').replaceChildren(...keys.map(([label, key]) => {
+    const button = el('button', {type: 'button', className: 'btn', textContent: label});
+    button.dataset.from = Date.now() + ANSWER_PAUSE;
+    button.addEventListener('click', () => operate(remote, {kind: 'answer', key, seen}));
+    return button;
+  }));
+  setTimeout(() => { if (remoteAsked === seen) renderStage(); }, ANSWER_PAUSE + 20);
+}
+
+/** What became of an operation that did not simply go through. */
+function operationProblem(problem, peer) {
+  switch (problem) {
+    case 'needs_answer': return 'Not sent: the agent is asking something. Answer that first.';
+    case 'not_entered': return 'A question came up while your prompt was being typed there, so Enter was not pressed. The text may still be in its prompt box: look at SCREEN before you send it again.';
+    case 'no_question': return 'Nothing was pressed: the question is gone.';
+    case 'changed': return 'Nothing was pressed: the question changed, or someone pressed a key there. Look at it again.';
+    case 'not_running': return `Not done: the agent is not running on ${peer}.`;
+    case 'bad_request': return 'Not done: this cannot be sent.';
+    case 'no_access': case 'no_such_agent': case 'not_paired': case 'outdated': case 'offline': case 'untrusted':
+      return `Not done. ${remoteProblem(problem, peer).join(' ')}`;
+    default: return `No answer came back, so it is not known whether ${peer} did this. Look at the conversation or SCREEN first. If you send the same text again, ${peer} recognizes it and does not run it twice.`;
+  }
+}
+const NOT_DONE = new Set(['needs_answer', 'not_entered', 'no_question', 'changed', 'not_running', 'bad_request', 'no_access',
+  'no_such_agent', 'not_paired', 'outdated', 'offline', 'untrusted']);
+
+/** Resolves to '' when done, else to why not; never tries again by itself. */
+async function operate(remote, operation) {
+  if (remoteBusy) return 'busy';
+  remoteBusy = true;
+  remoteResult = null;
+  renderStage();
+  let problem = '';
   try {
-    view.data = await api('GET', `/api/remote/${encodeURIComponent(view.name)}/view`);
+    await api('POST', `/api/remote/${encodeURIComponent(remote.name)}/act`, {id: operationId(), ...operation});
+  } catch (error) {
+    problem = NOT_DONE.has(error.message) ? error.message : 'unknown';
+    remoteResult = {name: remote.name, text: operationProblem(problem, remote.peer)};
+  }
+  await new Promise((resolve) => setTimeout(resolve, 300));  // The CLI there draws what came of it.
+  if (remoteView && same(remoteView.name, remote.name)) await askRemote(true);
+  remoteBusy = false;
+  renderStage();
+  return problem;
+}
+
+$('remote-prompt').addEventListener('input', () => {
+  // Another text is another operation.
+  remoteDrafts.set(remoteDraftOf.toLowerCase(), {text: $('remote-prompt').value, id: ''});
+});
+
+$('remote-composer').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const remote = currentRemote();
+  if (!remote || remoteBusy || !same(remote.name, remoteDraftOf)) return;
+  const draft = remoteDraft(remote.name);
+  if (!draft.text.trim()) return;
+  draft.id = draft.id || operationId();
+  const problem = await operate(remote, {kind: 'submit', id: draft.id, text: draft.text});
+  if (!problem) draft.text = '';
+  if (problem !== 'unknown') draft.id = '';
+  if (same(remoteDraftOf, remote.name)) $('remote-prompt').value = draft.text;
+});
+
+$('remote-prompt').addEventListener('keydown', (event) => {
+  if (event.isComposing) return;
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault();
+    $('remote-composer').requestSubmit();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    $('remote-interrupt').click();
+  }
+});
+
+$('remote-interrupt').addEventListener('click', () => {
+  const remote = currentRemote();
+  if (remote) operate(remote, {kind: 'interrupt'});
+});
+
+/** ``anew``: what is being loaded already may be from before. */
+async function askRemote(anew = false) {
+  const view = remoteView;
+  if (!view || document.hidden || (remoteAsking === view && anew !== true)) return;
+  remoteAsking = view;
+  const turn = ++remoteTurn;
+  try {
+    const data = await api('GET', `/api/remote/${encodeURIComponent(view.name)}/view`);
+    if (turn !== remoteTurn) return;
+    view.data = data;
     view.problem = '';
   } catch (error) {
+    if (turn !== remoteTurn) return;
     view.problem = error.message || 'host';
     // No longer ours to see. After other problems, what was seen last stays.
     if (['no_access', 'no_such_agent', 'not_paired'].includes(view.problem)) view.data = null;
   } finally {
-    if (remoteAsking === view) remoteAsking = null;
+    if (turn === remoteTurn) remoteAsking = null;
   }
   if (remoteView === view) renderStage();
 }
@@ -968,4 +1108,4 @@ setInterval(tick, 1000);
 refresh();
 setInterval(refresh, 2000);
 setInterval(askRemote, REMOTE_EVERY);
-document.addEventListener('visibilitychange', askRemote);
+document.addEventListener('visibilitychange', () => askRemote());
